@@ -1,0 +1,43 @@
+# IronGate Agent（铁闸）
+
+> **将安全审批硬拦下沉到代码层的开源 AI Agent 平台（FastAPI + FastMCP + `SKILL.md` + LangGraph + 双沙箱 + 红队 Eval CI）**  
+> [English README](./README.md) | [系统架构](./docs/ARCHITECTURE.md) | [架构决策记录 (ADR)](./docs/DESIGN_DECISIONS.md)
+
+## 项目痛点与核心设计
+
+绝大多数 AI Agent 演示项目仅靠 **Prompt 软约束** 叮嘱大模型“不要删库、不要越权查询、不要误发高危指令”，在 Prompt 注入或模型幻觉场景下极易失效。
+
+**IronGate（铁闸）在 MCP 工具执行的底层代码中实施物理级硬拦截**：
+1. **L1 角色与数据域硬裁剪（RBAC）**：用户身份、会话吊销（登出即 401）与可访问数据域在代码中间件强制校验，绝不把权限边界交给大模型判断。
+2. **L2 静态校验与 SQL AST 只读硬拦**（`v0.2.0`）：基于语法树解析阻断 `DROP/DELETE/UPDATE` 与高危注入参数。
+3. **L3 高危操作冻结与人工审批令牌（HITL）**（`v0.5.0`）：写操作或控制指令在代码层冻结，必须人工签发绑定参数哈希与 TTL 的一次性审批 Token 才可放行并全链路审计。
+4. **双开源沙箱插件**（`v0.3.0–v0.5.0`）：开箱即用的脱敏工业设备故障仿真沙箱 + 通用服务端日志/只读数据库诊断沙箱。
+5. **红队安全与准确率 Eval CI**（`v0.6.0`）：每次 `git push` 自动运行安全攻击拦截率与诊断准确率评测。
+
+## 本地快速启动（无需安装 Docker / Redis）
+
+默认使用本地 `SQLite` 存储审计日志 + 内存会话池，零外部依赖即可秒启：
+
+```powershell
+cd backend
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+
+# 运行自动化测试
+pytest -v
+
+# 启动后端服务
+uvicorn app.main:app --reload --port 8000
+```
+
+启动后访问 `http://127.0.0.1:8000/docs` 查看 Swagger 在线接口文档。
+
+## 版本演进路线
+- [x] **`v0.1.0`**：FastAPI 异步底座、JWT + 服务端可吊销会话认证、RBAC 权限与数据域校验、SSE 流式诊断骨架、SQLite 审计日志、全套 `pytest` 单测、Docker Compose 与 GitHub Actions CI。
+- [ ] **`v0.2.0`**：纯原生手写 ReAct 循环 + 代码级三档 `PolicyEngine` + SQL AST 只读解析硬拦。
+- [ ] **`v0.3.0`**：FastMCP 工具服务端 + 插件 A（脱敏工业设备协议故障仿真沙箱）。
+- [ ] **`v0.4.0`**：混合检索 RAG（BM25 + 向量 RRF + Rerank + 行级出处溯源）+ `SKILL.md` 热加载器。
+- [ ] **`v0.5.0`**：LangGraph 状态机 + L3 HITL 审批令牌防重放闭环 + 插件 B + 极简可观测控制台。
+- [ ] **`v0.6.0`**：50+ 红队安全攻击与准确率 Eval 自动化评测接入 CI。
+- [ ] **`v1.0.0`**：正式版发布、验收文档与演示动图收口。
