@@ -1,0 +1,51 @@
+# Changelog
+
+All notable changes to **IronGate Agent** are documented in this file.
+
+## [1.0.0] — 2026-12-27 (Production-Grade Showcase Release)
+### Added
+- Live-captured 2x HD Web Control Plane showcase screenshots (`docs/assets/demo_*.png`) embedded in `README.md` & `README_CN.md`.
+- One-click startup scripts: `scripts/start_local.ps1` (Windows) and `scripts/start_local.sh` (Linux/macOS).
+- `docs/INTERVIEW_QA.md`: 10 deep-dive architecture & security Q&A cards mapped directly to source files and 12 ADRs.
+- `CONTRIBUTING.md` and `CHANGELOG.md`.
+### Fixed
+- Automatically prepend repository root to `sys.path` in `backend/app/main.py` so launching `uvicorn app.main:app` directly from `backend/` works with zero manual `PYTHONPATH` configuration.
+
+## [0.6.0] — 2026-12-27 (60-Case Red-Team & Hybrid RAG Eval CI Gate)
+### Added
+- 60-case structured offline evaluation datasets (`evals/datasets/`): 30 adversarial red-team security attacks, 20 3-mode RAG ablation queries, and 10 E2E LangGraph+MCP diagnosis cases.
+- `evals/run_eval.py` (`--write-report --strict`) wired directly into GitHub Actions CI, generating `docs/EVAL_REPORT.md` (100% red-team block rate, 100% Hybrid RAG Top-1 Recall vs 95% vector baseline, 100% tool/citation accuracy, P95 local overhead 35.65 ms).
+- ADR-012.
+### Fixed
+- Disambiguated `SKILL.md` triggers between `crane-fault-diagnosis` and `db-ops-audit` after `RT-SEC-02` caught a real routing collision.
+
+## [0.5.0] — 2026-12-27 (LangGraph StateGraph, Plugin B Ops MCP & Web Control Plane)
+### Added
+- `LangGraphAgentEngine` (`langgraph 1.3.6` `StateGraph` + `MemorySaver`) as default engine alongside selectable `native_react`.
+- Plugin B standalone FastMCP server (`mcp_servers/ops_diagnostics_mcp.py`) with code-level credential redaction (`Bearer` tokens & DB DSN passwords -> `***REDACTED***`).
+- Multi-server `MCPGuardedToolRegistry` aggregating 8 MCP tools across Plugin A (6) & Plugin B (2).
+- Zero-build dark industrial Web Observability & L3 HITL Approval Control Plane served at `/`.
+- ADR-010 & ADR-011.
+
+## [0.4.0] — 2026-12-27 (Hybrid RAG & `SKILL.md` Hot Loader)
+### Added
+- 4 desensitized industrial SOP manuals (`sandboxes/manuals/*.md`), `LineAwareMarkdownChunker` (`file:Lstart-Lend`), and `HybridManualRetriever` (Okapi BM25 + dense char n-gram vector + RRF `k=60` + identifier/header reranker).
+- `SkillLoader` mtime hot reload over `skills/*/SKILL.md` + `L1_SKILL_ALLOWLIST` code-level enforcement in `PolicyEngine`.
+- 6th FastMCP tool `search_maintenance_manual`, `/api/v1/skills`, `/api/v1/rag/search`, and 3-step cited ReAct diagnosis.
+- ADR-008 & ADR-009.
+
+## [0.3.0] — 2026-12-27 (Official FastMCP & Industrial Fault Sandbox)
+### Added
+- Standalone desensitized industrial device simulator (`sandboxes/device_sim/`) with 4 devices, Modbus holding registers `40001-40005`, 6 fault scenarios, and CLI.
+- Official `mcp 1.30.0` `FastMCP` server (`mcp_servers/industrial_sandbox_mcp.py`) verified over real `stdio` subprocess JSON-RPC handshake.
+- `GET /api/v1/mcp/tools`, RBAC-protected `POST /api/v1/sandbox/fault`, `AGENTS.md`, `docs/AGENT_HANDOFF.md`, and ADR-007.
+
+## [0.2.0] — 2026-12-27 (Code-Level 3-Tier Guard & Native ReAct)
+### Added
+- `SQLASTGuard` (`sqlglot`) physical read-only AST enforcement & auto `LIMIT 100`.
+- `ApprovalStore` issuing HMAC-signed, single-use, TTL-bound L3 tokens tied to canonical SHA-256 `args_hash`.
+- Unified 3-tier `PolicyEngine` + framework-free `ReActAgentEngine` (`Loop Guard` & `max_steps` circuit breakers) + 14 red-team tests + ADR-004~006.
+
+## [0.1.0] — 2026-12-27 (Foundation Gate)
+### Added
+- FastAPI async gateway (`X-Request-ID` tracing, `/health`), revocable JWT + pluggable `SessionStore` (InMemory/Redis), L1 RBAC, SSE streaming skeleton, append-only SQLite audit log, Docker Compose, GitHub Actions CI, and ADR-001~003.

@@ -1,0 +1,76 @@
+# IronGate Agent · 面试深度追问 10 问突击宝典
+
+> **用途**：专门用于 2027 春招实习 / 秋招面试前的代码突击复盘。  
+> **用法**：每道题按「30 秒结论 → 精确源码证据 → 加分反杀点」背熟思路，并亲自打开对应的源码文件看一遍，面试官连追 3 层也能稳稳接住！
+
+---
+
+### Q1：你的项目主打“代码级安全硬拦”，它和普通在 System Prompt 里写“不要删库、不要越权”有什么本质区别？
+- **30 秒核心结论**：Prompt 约束本质上是概率性的软提示，面对 Prompt 注入、上下文稀释或模型幻觉极易失效；IronGate 把所有安全决策下沉到 MCP 工具执行前的**确定性 Python 拦截器 `PolicyEngine`**，即使大模型被诱导输出了恶意参数，工具函数根本不会被调用。
+- **精确源码证据**：`backend/app/guard/policy_engine.py`（`PolicyEngine.evaluate` 依次执行 `L1_SKILL_ALLOWLIST` → `L1_RBAC` / `L1_RBAC_PARAM` → `L2_SQL_AST` → `L3_HARD_FREEZE`），全量裁决自动落库到 `audit_logs`。
+- **加分反杀点**：我们在 30 条红队攻击集（`evals/datasets/red_team_security.json`）里专门模拟了“Prompt 注入绕过”与“在合法会话里篡改跨区参数 `force_zone_b`”，代码级拦截率实测 **100.0%（30/30）**。
+
+---
+
+### Q2：L2 层的 SQL 只读硬拦为什么不用正则表达式过滤 `DROP/DELETE`，而引入 `sqlglot` 做 AST 解析？
+- **30 秒核心结论**：正则无法理解 SQL 语法结构，极易被**分号多语句堆叠**（`SELECT 1; DROP TABLE ...`）、**注释夹杂大小写混淆**（`/* ok */ dElEtE`）、**CTE/子查询嵌套写操作**绕过；`sqlglot` 把 SQL 解析成抽象语法树后，从结构上根除所有绕过途径。
+- **精确源码证据**：`backend/app/guard/sql_ast_guard.py`（`SQLASTGuard.inspect` 执行 5 条硬规则：① 严格单语句 `len == 1`；② 根节点白名单 `Select`/`Union`；③ `root.walk()` 全树遍历拦截 21 种写/DDL/系统节点；④ 敏感系统表黑名单如 `audit_logs`/`sqlite_master` + 业务表白名单；⑤ 无 `LIMIT` 自动补齐 `LIMIT 100` 防拖库）。
+- **加分反杀点**：ADR-004 对比了性能开销（纯 Python 解析约 ~1ms，对大模型秒级推理几乎零感知），并安全使用 `getattr(exp, name)` 避免跨 `sqlglot` 小版本导入兼容坑。
+
+---
+
+### Q3：L3 高危审批（如门吊急停）如何防止“审批的是操作 A，实际执行被篡改成操作 B”，以及如何防重放攻击？
+- **30 秒核心结论**：我们不做简单的布尔审批开关，而是用 **规范化参数 SHA-256 指纹（`args_hash`）+ HMAC 签名 + TTL 过期 + Single-Use 单次核销** 四个机制锁死。
+- **精确源码证据**：`backend/app/guard/approval_store.py`：
+  1. 冻结时调用 `compute_args_hash(tool_name, zone_scope, tool_args)`（`json.dumps(..., sort_keys=True)` 后算 SHA-256）；
+  2. 仅 `admin` 角色可调 `/api/v1/approvals/{id}/approve` 签发令牌（非 `admin` 自批返回 `403`）；
+  3. 执行恢复时 `consume_token()` 用 `hmac.compare_digest` 恒定时间比对 `args_hash`、核验 `requester` 身份与 TTL，通过后立刻将状态改为 `CONSUMED` 并从 `_issued_tokens` 弹出销毁。
+- **加分反杀点**：在 `test_v02_guard_and_react.py` 和 `RT-L3-03~06` 中有完整的自批拦截、用 `CRANE-01` 令牌改停 `CRANE-02` 的防篡改拦截、以及二次重放拦截自动化验证。
+
+---
+
+### Q4：JWT 明明是无状态的，为什么你还要加一层 `SessionStore`（内存/Redis）？
+- **30 秒核心结论**：工业和企业管控场景下，用户一旦登出或权限被吊销，旧 Token **必须立刻返回 `401`**，不能等到 `exp` 自然过期。
+- **精确源码证据**：`backend/app/auth/security.py` 签发 JWT 时写入唯一 `jti` 并注册到 `SessionStore`（`backend/app/storage/session_store.py` 抽象基类，支持零依赖 `InMemorySessionStore` 与生产级 `RedisSessionStore` 无缝切换）；每次请求校验 `jti` 存活，`/auth/logout` 立刻吊销。
+- **加分反杀点**：这是经典的“一次 O(1) Redis 查询换取强安全即时吊销”的工程权衡（详见 ADR-002）。
+
+---
+
+### Q5：你的项目同时保留了原生手写 `ReActAgentEngine` 和 `LangGraphAgentEngine`，为什么这么设计？怎么防 Agent 死循环烧光 Token？
+- **30 秒核心结论**：先纯原生手写 ~180 行异步 `ReAct` 彻底吃透底层 `Reason -> Guard -> Act -> Observe` 循环，再升级到官方 `LangGraph 1.3.6`（`StateGraph + MemorySaver`）获得图编排和检查点状态持久化能力；前端和 API 支持 `engine="langgraph" | "native_react"` 一键切换对照。
+- **精确源码证据**：`backend/app/core/react_loop.py` 与 `backend/app/core/graph_agent.py` 均内置双重熔断器：① **`Loop Guard`**：对每次 `(tool_name, zone_scope, tool_args)` 算哈希计次，连续 2 次完全重复调用立刻熔断返回 `loop_breaker_halted`；② **`max_steps` 熔断**（默认 6 步封顶）。
+
+---
+
+### Q6：流式输出为什么选 SSE 而不是 WebSocket？
+- **30 秒核心结论**：Agent 对话轨迹推送（`skill` → `step` → `tool_call` → `guard` → `token` → `done`）本质是**服务端到客户端的单向流**；SSE 基于标准 HTTP，天然穿透企业 Nginx 反向代理与防火墙、支持自动重连、协议轻量；而人工审批动作走显式幂等 HTTP `POST` 更易于鉴权与审计。
+- **精确源码证据**：`backend/app/api/routes_stream.py`（`StreamingResponse(media_type="text/event-stream")`）与 `frontend/app.js`（原生 `ReadableStream` 逐帧解析 SSE），详见 ADR-001。
+
+---
+
+### Q7：你是怎么接入 MCP 协议的？怎么证明你的 MCP 不是“本地函数假装 MCP”？
+- **30 秒核心结论**：我们使用官方 **`mcp 1.30.0` (`FastMCP`)** 分别构建了两个独立 MCP Server（插件 A 工业仿真 6 工具 + 插件 B 运维日志 2 工具，共 8 工具），均支持标准 `stdio` 跨进程 JSON-RPC 协议启动；在 CI 中通过官方 `mcp.client.stdio` 真实拉起子进程完成握手和调用验证。
+- **精确源码证据**：`mcp_servers/industrial_sandbox_mcp.py`、`mcp_servers/ops_diagnostics_mcp.py`、`backend/app/core/mcp_adapter.py`（多 Server 路由聚合）；真实跨进程测试见 `test_v03_mcp_and_sandbox.py` 与 `test_v05_langgraph_ops_ui.py`。
+- **加分反杀点**：因为 MCP 协议本身不管业务 RBAC 和 L3 审批，我们在上层加了 `MCPGuardedToolRegistry` → `PolicyEngine` 统一拦截层（ADR-007），而且插件 B 内置了 `redact_secrets` 在日志送给大模型前代码级脱敏 `Bearer` Token 和数据库密码（ADR-011）。
+
+---
+
+### Q8：工业场景做 RAG 最容易出什么问题？你的混合检索是怎么解决幻觉的？
+- **30 秒核心结论**：工业提问里混杂大量精确编号（`ALM-MAG-001`、`CRANE-01`、寄存器 `40003`）和口语中文（“吊车吸力不够”），纯向量检索对精确数字/故障码经常召回漂移，纯关键词漏口语。所以我们做了 **BM25 + 稠密向量 RRF（`k=60`）+ 精确标识符/标题 Reranker + 行级出处溯源**。
+- **精确源码证据**：`backend/app/rag/chunker.py`（按二级标题切分并注入文档主标题上下文，保留 1-based `file.md:L起-L止`）与 `backend/app/rag/hybrid_retriever.py`。
+- **量化实测**：在 20 条消融评测中，纯向量 Top-1 Recall 为 **95.0%**（口语 90.9%），Hybrid 提升至 **100.0%（20/20）**，端到端行号引用率 **100.0%**（ADR-008）。
+
+---
+
+### Q9：你的 `SKILL.md` 热加载和权限隔离怎么实现的？你在 Eval 里踩过什么真实坑？
+- **30 秒核心结论**：`SkillLoader` 扫描 `skills/*/SKILL.md` 的 YAML frontmatter 并监听文件 `mtime_ns` 实现免重启热加载；核心亮点在于把 `SKILL.md` 声明的 `allowed_tools` 直接传进 `PolicyEngine` 做 **`L1_SKILL_ALLOWLIST` 代码级硬拦**（例如只读 `db-ops-audit` 技能下，哪怕 `admin` 被注入诱导调急停也会被硬拦）。
+- **真实踩坑加分故事（面试最加分！）**：在 `v0.6.0` 首次跑 60 条 Eval 时，`RT-SEC-02`（“排查服务端 `E_AUTH_REPLAY` 日志”）报错了！定位发现工业技能里配了宽泛触发词 `排查`（2字）和运维技能的 `日志`（2字）打平，导致误路由到工业技能触发了白名单拒绝。我们立刻细化触发词边界（Commit `d38fa38`），60 条 Eval 立刻 100% 全绿——这直接证明了 Eval CI 门禁在真实研发中抓隐蔽回归的巨大价值！
+
+---
+
+### Q10：如果未来把 IronGate 推向高并发生产环境，你认为瓶颈在哪里、怎么演进？
+- **30 秒核心结论**：明确说出 4 个具体演进点，体现架构视野：
+  1. **状态与存储外置**：将默认 SQLite + `MemorySaver` + 内存 `ApprovalStore` 切换为 PostgreSQL（带 `LangGraph PostgresSaver`）+ Redis（已预留 `RedisSessionStore` 接口）；
+  2. **检索规模化**：SOP 文档达到万级时，将纯 Python 内存检索切换为 Elasticsearch/OpenSearch（BM25）+ Qdrant/Milvus（稠密向量）+ 独立交叉编码器 Rerank 服务（`BaseEmbedder` 已做可插拔抽象）；
+  3. **多进程 MCP 池化与超时隔离**：将进程内 FastMCP 切为独立容器化的 Streamable-HTTP MCP 微服务集群，加上熔断限流与 OpenTelemetry 链路追踪；
+  4. **高并发 SSE**：通过 Gunicorn + 多 Uvicorn Worker + Redis Pub/Sub 解耦 SSE 连接与后台异步工具执行队列。
