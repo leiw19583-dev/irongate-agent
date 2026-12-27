@@ -70,6 +70,8 @@ def test_mcp_tool_catalog_exposes_five_tools_with_tiers(client: TestClient) -> N
         "search_maintenance_manual",
         "run_readonly_sql",
         "trigger_device_estop",
+        "search_service_logs",
+        "summarize_error_codes",
     }
     assert tools_by_name["read_modbus_registers"]["tier"] == "L1_READ_ONLY"
     assert tools_by_name["run_readonly_sql"]["requires_sql_ast"] is True

@@ -79,3 +79,19 @@
 - **Status**: Accepted (`v0.4.0`)
 - **Context**: Declarative `SKILL.md` files define domain workflows and permitted tools. If `allowed_tools` is only injected as a system prompt instruction, prompt injection inside a read-only audit skill (`db-ops-audit`) can still trick the model into invoking `trigger_device_estop`.
 - **Decision**: Parse `SKILL.md` YAML frontmatter with mtime-based hot reload (`SkillLoader`) and pass `allowed_tools` directly into `PolicyEngine.evaluate()` as `L1_SKILL_ALLOWLIST`. Out-of-scope tools are deterministically blocked before reaching L2/L3 or MCP execution.
+
+---
+
+## ADR-010: Why Run Dual Engines (`LangGraph` Default + Native `ReAct`) with Shared `PolicyEngine`?
+
+- **Status**: Accepted (`v0.5.0`)
+- **Context**: Production Agent systems benefit from graph-based state persistence (`LangGraph` + `MemorySaver`), whereas technical interviews and debugging benefit from inspecting a transparent framework-free ReAct loop.
+- **Decision**: Keep `ReActAgentEngine` intact alongside the new `LangGraphAgentEngine` (`select_skill -> plan -> guard -> execute_mcp`) selectable via `engine="langgraph" | "native_react"`, with both engines enforcing the exact same `PolicyEngine` and `Loop Guard`.
+
+---
+
+## ADR-011: Why Code-Level Secret Redaction Inside Plugin B Ops Log MCP Server?
+
+- **Status**: Accepted (`v0.5.0`)
+- **Context**: Real server logs frequently leak `Bearer` tokens, DB connection-string passwords, or `secret=` query params. Passing raw log lines to an external LLM API creates severe data exfiltration risks.
+- **Decision**: Scrub every log line inside `mcp_servers/ops_diagnostics_mcp.py` (`redact_secrets`) before returning JSON over MCP, guaranteeing sensitive credentials never leave the local host or enter LLM prompts.

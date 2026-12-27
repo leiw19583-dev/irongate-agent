@@ -75,3 +75,17 @@ cd backend
 ### Verification Results (Observed 2026-12-27, Python 3.11.3, Windows)
 - `ruff check app tests ../sandboxes ../mcp_servers`: **PASS** (`All checks passed!`)
 - `pytest -v`: **PASS** (`29 passed in 8.95s`, including hot reload, L1 Skill allowlist red-team block, hybrid RAG citations, and 3-step cited ReAct+MCP loop)
+
+---
+
+## `v0.5.0` — LangGraph StateGraph, Plugin B Ops MCP & Web Control Plane Gate (2026-12-27)
+
+### Scope
+- `LangGraphAgentEngine` (`langgraph 1.3.6` `StateGraph` + `MemorySaver` checkpointing) running as default engine alongside selectable `native_react`
+- Plugin B standalone FastMCP server (`mcp_servers/ops_diagnostics_mcp.py`, `irongate-ops-diagnostics`) exposing `search_service_logs` and `summarize_error_codes` over synthetic service logs with **code-level credential redaction** (`Bearer` tokens & DB DSN passwords masked to `***REDACTED***`)
+- Multi-server `MCPGuardedToolRegistry` aggregating 8 tools across Plugin A (6) & Plugin B (2) under `PolicyEngine`
+- Zero-build dark industrial Web Observability & L3 HITL Approval Control Plane mounted at `/` (`frontend/index.html`, `styles.css`, `app.js`)
+
+### Verification Results (Observed 2026-12-27, Python 3.11.3, Windows)
+- `ruff check app tests ../sandboxes ../mcp_servers`: **PASS** (`All checks passed!`)
+- `pytest -v`: **PASS** (`33 passed in 12.80s`, 0 warnings — including Plugin B real subprocess `stdio` MCP handshake, credential redaction proof, dual-engine parity, and Web console serving tests)
