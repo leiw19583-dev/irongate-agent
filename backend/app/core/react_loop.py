@@ -6,7 +6,7 @@ from typing import Any, AsyncIterator
 
 from app.auth.rbac import Principal
 from app.core.llm_client import BaseLLMClient
-from app.core.tools_demo import SandboxToolRegistry
+from app.core.mcp_adapter import MCPGuardedToolRegistry
 from app.guard.approval_store import compute_args_hash
 from app.guard.policy_engine import PolicyEngine
 
@@ -18,7 +18,7 @@ class ReActAgentEngine:
         self,
         *,
         llm_client: BaseLLMClient,
-        tool_registry: SandboxToolRegistry,
+        tool_registry: MCPGuardedToolRegistry,
         policy_engine: PolicyEngine,
         max_steps: int = 6,
     ) -> None:
@@ -106,8 +106,8 @@ class ReActAgentEngine:
                 },
             )
 
-            registered = self.tool_registry.get(tool_name)
-            if registered is None:
+            tool_spec = self.tool_registry.get_spec(tool_name)
+            if tool_spec is None:
                 obs = f"Unknown tool '{tool_name}'."
                 history.append(
                     {
@@ -125,7 +125,7 @@ class ReActAgentEngine:
             guard = self.policy_engine.evaluate(
                 request_id=request_id,
                 principal=principal,
-                tool_spec=registered.spec,
+                tool_spec=tool_spec,
                 tool_args=tool_args,
                 zone_scope=zone_scope,
                 approval_token=approval_token,
@@ -180,9 +180,9 @@ class ReActAgentEngine:
                 )
                 continue
 
-            # Guard returned ALLOW -> execute handler with sanitized arguments
+            # Guard returned ALLOW -> execute tool through official FastMCP adapter
             safe_args = guard.sanitized_args if guard.sanitized_args is not None else tool_args
-            result = registered.handler(safe_args)
+            result = await self.tool_registry.execute(tool_name, safe_args)
             yield (
                 "tool_result",
                 {"step": step_idx, "tool_name": tool_name, "result": result},

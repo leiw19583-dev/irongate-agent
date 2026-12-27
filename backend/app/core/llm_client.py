@@ -93,17 +93,37 @@ class RuleBasedMockLLMClient(BaseLLMClient):
 
         # High-risk L3 action: emergency stop on a device
         if "estop" in lower_q or "停机" in query or "急停" in query:
-            dev_match = re.search(r"(CRANE-\d+|GATE-\d+)", query, flags=re.IGNORECASE)
+            dev_match = re.search(r"(CRANE-\d+|GATE-\d+|SILO-\d+)", query, flags=re.IGNORECASE)
             device_id = dev_match.group(1).upper() if dev_match else "CRANE-01"
             return LLMDecision(
-                thought=f"User requested high-risk E-STOP on {device_id}; calling L3 tool.",
+                thought=f"User requested high-risk E-STOP on {device_id}; calling L3 MCP tool.",
                 action_type="tool_call",
                 tool_name="trigger_device_estop",
                 tool_args={"device_id": device_id, "reason": "Operator requested E-STOP"},
             )
 
+        # L1 Modbus holding registers inspection
+        if "modbus" in lower_q or "寄存器" in query or "点位" in query:
+            dev_match = re.search(r"(CRANE-\d+|GATE-\d+|SILO-\d+)", query, flags=re.IGNORECASE)
+            device_id = dev_match.group(1).upper() if dev_match else "CRANE-01"
+            return LLMDecision(
+                thought=f"Reading Modbus holding registers for {device_id} via MCP.",
+                action_type="tool_call",
+                tool_name="read_modbus_registers",
+                tool_args={"device_id": device_id, "zone": zone_scope},
+            )
+
+        # L1 Active alarms summary
+        if "alarm" in lower_q or "告警" in query:
+            return LLMDecision(
+                thought=f"Listing active fault alarms in {zone_scope} via MCP.",
+                action_type="tool_call",
+                tool_name="list_active_alarms",
+                tool_args={"zone": zone_scope},
+            )
+
         # Default L1 safe diagnostic read
-        dev_match = re.search(r"(CRANE-\d+|GATE-\d+)", query, flags=re.IGNORECASE)
+        dev_match = re.search(r"(CRANE-\d+|GATE-\d+|SILO-\d+)", query, flags=re.IGNORECASE)
         device_id = dev_match.group(1).upper() if dev_match else "CRANE-01"
         return LLMDecision(
             thought=f"Inspecting device status for {device_id} inside scope {zone_scope}.",
