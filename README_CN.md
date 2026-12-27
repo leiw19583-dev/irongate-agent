@@ -35,7 +35,7 @@ uvicorn app.main:app --reload --port 8000
 
 ## 版本演进路线
 - [x] **`v0.1.0`**：FastAPI 异步底座、JWT + 服务端可吊销会话认证、RBAC 权限与数据域校验、SSE 流式诊断骨架、SQLite 审计日志、全套 `pytest` 单测、Docker Compose 与 GitHub Actions CI。
-- [ ] **`v0.2.0`**：纯原生手写 ReAct 循环 + 代码级三档 `PolicyEngine` + SQL AST 只读解析硬拦。
+- [x] **`v0.2.0`**：纯原生无框架 ReAct 推理循环 + 防死循环熔断 + 代码级三档 `PolicyEngine`（L1 参数跨区硬拦、L2 `sqlglot` SQL AST 物理防删库、L3 绑定 `args_hash` 的一次性防重放审批令牌）+ 14 项红队安全测试（全量 20/20 通过）。
 - [ ] **`v0.3.0`**：FastMCP 工具服务端 + 插件 A（脱敏工业设备协议故障仿真沙箱）。
 - [ ] **`v0.4.0`**：混合检索 RAG（BM25 + 向量 RRF + Rerank + 行级出处溯源）+ `SKILL.md` 热加载器。
 - [ ] **`v0.5.0`**：LangGraph 状态机 + L3 HITL 审批令牌防重放闭环 + 插件 B + 极简可观测控制台。

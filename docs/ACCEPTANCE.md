@@ -28,3 +28,18 @@ cd backend
   - `test_l1_rbac_blocks_cross_zone_access_in_code`: PASSED
   - `test_sse_stream_succeeds_for_allowed_scope`: PASSED
   - `test_audit_logs_require_admin_and_record_decisions`: PASSED
+
+---
+
+## `v0.2.0` — Code-Level Guard & Native ReAct Gate (2026-12-27)
+
+### Scope
+- `SQLASTGuard` (`sqlglot`) blocking stacked multi-statements, obfuscated DDL/DML, `PRAGMA`, and sensitive/non-allowlisted tables, with automatic `LIMIT 100`
+- `ApprovalStore` issuing HMAC-signed, single-use, TTL-bound L3 tokens tied to canonical SHA-256 `args_hash`
+- Three-tier `PolicyEngine` (L1 RBAC + parameter scope guard → L2 SQL AST → L3 physical freeze + HITL)
+- Framework-free `ReActAgentEngine` with `Loop Guard` repeated-call circuit breaker and `max_steps` limit
+- L3 approval endpoints (`/api/v1/approvals`, `approve`, `reject`) and SSE integration
+
+### Verification Results (Observed 2026-12-27, Python 3.11.3, Windows)
+- `ruff check app tests`: **PASS** (`All checks passed!`)
+- `pytest -v`: **PASS** (`20 passed in 4.32s`, including 14 new red-team guard, tamper, replay, and loop-breaker tests)

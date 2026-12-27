@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app import __version__
 from app.config import Settings
 from app.main import create_app
 from app.storage.session_store import InMemorySessionStore
@@ -54,7 +55,7 @@ def test_health_check_and_request_id(client: TestClient) -> None:
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "ok"
-    assert body["version"] == "0.1.0"
+    assert body["version"] == __version__
     assert body["session_backend"] == "InMemorySessionStore"
     assert "X-Request-ID" in resp.headers
 

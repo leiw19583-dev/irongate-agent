@@ -29,3 +29,28 @@
 - **Status**: Accepted (`v0.1.0`)
 - **Context**: Prompt-based access control ("only answer questions about `zone_a`") is trivially bypassed via prompt injection.
 - **Decision**: Bind verified `Principal(username, role, allowed_scopes)` via FastAPI `Depends` and check `resource_scope` in deterministic Python code before entering the agent loop or invoking tools. Every allow/deny decision is written to `audit_logs`.
+
+---
+
+## ADR-004: Why SQL AST Parsing (`sqlglot`) Instead of Regex Blacklists for L2 SQL Guard?
+
+- **Status**: Accepted (`v0.2.0`)
+- **Context**: Prompt-injected LLMs routinely bypass regex keyword filters using inline comments (`/* ok */ dElEtE`), stacked multi-statements (`SELECT 1; DROP TABLE x;`), case obfuscation, or CTE-nested mutations.
+- **Decision**: Parse every candidate SQL string with `sqlglot.parse(..., read="sqlite")`, require exactly one statement whose root is `Select`/`Union`, walk the entire AST rejecting any DDL/DML/system node, enforce table allowlists & system-table blacklists, and auto-inject `LIMIT 100` if unbounded.
+- **Trade-offs**: Adds a lightweight pure-Python AST parse step (~1 ms) while providing structural guarantees impossible to achieve with regular expressions.
+
+---
+
+## ADR-005: Why Bind L3 HITL Approval Tokens to `args_hash` + Single-Use Burn + TTL?
+
+- **Status**: Accepted (`v0.2.0`)
+- **Context**: A naive "boolean approved flag" or generic approval token can be abused in two ways: (1) **Parameter tampering** — admin approves stopping `CRANE-01`, attacker swaps argument to `CRANE-02`; (2) **Replay attack** — reusing an already approved token hours later.
+- **Decision**: Compute `SHA-256(canonical_json({tool_name, zone_scope, tool_args}))` at freeze time, bind the HMAC-signed token to `(approval_id, requester, args_hash)`, check exact constant-time hash equality on execution, enforce TTL, and burn the token immediately upon consumption (`CONSUMED`).
+
+---
+
+## ADR-006: Why Build a Framework-Free Native ReAct Loop First Before Adopting LangGraph?
+
+- **Status**: Accepted (`v0.2.0`)
+- **Context**: Relying immediately on high-level agent frameworks hides how tool-call loops, guard interception hooks, and circuit breakers actually work.
+- **Decision**: Implement `ReActAgentEngine` in ~150 lines of clean async Python with explicit `PolicyEngine` interception, repeated-call `Loop Guard`, and `max_steps` circuit breaking before upgrading to `LangGraph` in `v0.5.0` for persistent graph checkpointing.
