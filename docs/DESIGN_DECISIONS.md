@@ -54,3 +54,12 @@
 - **Status**: Accepted (`v0.2.0`)
 - **Context**: Relying immediately on high-level agent frameworks hides how tool-call loops, guard interception hooks, and circuit breakers actually work.
 - **Decision**: Implement `ReActAgentEngine` in ~150 lines of clean async Python with explicit `PolicyEngine` interception, repeated-call `Loop Guard`, and `max_steps` circuit breaking before upgrading to `LangGraph` in `v0.5.0` for persistent graph checkpointing.
+
+---
+
+## ADR-007: Why Wrap Official `FastMCP` Under `PolicyEngine` + Dual-Mode (In-Process & Stdio)?
+
+- **Status**: Accepted (`v0.3.0`)
+- **Context**: Standard MCP servers expose tools uniformly, but MCP itself does not enforce domain RBAC data scopes, SQL AST read-only checks, or L3 single-use approval tokens.
+- **Decision**: Build `mcp_servers/industrial_sandbox_mcp.py` on the official `mcp` SDK (`FastMCP`) so external MCP hosts can connect over standard `stdio`, while routing IronGate's internal calls through `MCPGuardedToolRegistry` -> `PolicyEngine` -> `FastMCP.call_tool`. Verify real cross-process JSON-RPC handshake in CI via `mcp.client.stdio`.
+- **Trade-offs**: Gives standard MCP interoperability and real subprocess verification without sacrificing sub-millisecond in-process unit test speed or code-level security interception.

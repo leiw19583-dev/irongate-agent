@@ -43,3 +43,19 @@ cd backend
 ### Verification Results (Observed 2026-12-27, Python 3.11.3, Windows)
 - `ruff check app tests`: **PASS** (`All checks passed!`)
 - `pytest -v`: **PASS** (`20 passed in 4.32s`, including 14 new red-team guard, tamper, replay, and loop-breaker tests)
+
+---
+
+## `v0.3.0` — Official FastMCP & Industrial Fault Sandbox Gate (2026-12-27)
+
+### Scope
+- Standalone desensitized industrial device simulator (`sandboxes/device_sim/`) supporting 4 device types (`CRANE-01`, `CRANE-02`, `GATE-02`, `SILO-08`), Modbus holding registers (`40001-40005`), 6 deterministic fault scenarios, and CLI
+- Official `mcp 1.30.0` `FastMCP` server (`mcp_servers/industrial_sandbox_mcp.py`) exposing 5 tools over standard `stdio` and in-process transport
+- `MCPGuardedToolRegistry` routing all MCP invocations through `PolicyEngine` (L1/L2/L3)
+- `GET /api/v1/mcp/tools` catalog & RBAC-protected `POST /api/v1/sandbox/fault` fault injection API
+- Multi-agent governance docs (`AGENTS.md` and `docs/AGENT_HANDOFF.md`)
+
+### Verification Results (Observed 2026-12-27, Python 3.11.3, Windows)
+- `ruff check app tests ../sandboxes ../mcp_servers`: **PASS** (`All checks passed!`)
+- `pytest -v`: **PASS** (`24 passed in 7.48s`, including real cross-process `stdio` MCP handshake & tool call test)
+- `python -m sandboxes.device_sim --device CRANE-01 --scenario overheat --modbus`: **PASS** (returned decoded registers `40001-40005` with `coil_temp_c=92.5` and `ALM-TEMP-003`)
