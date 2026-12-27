@@ -8,6 +8,8 @@ from typing import Callable
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.routes_approval import router as approval_router
 from app.api.routes_auth import router as auth_router
@@ -16,6 +18,7 @@ from app.api.routes_sandbox import router as sandbox_router
 from app.api.routes_stream import router as stream_router
 from app.auth.rbac import build_demo_users
 from app.config import Settings
+from app.core.graph_agent import LangGraphAgentEngine
 from app.core.llm_client import (
     BaseLLMClient,
     OpenAICompatibleLLMClient,
@@ -57,7 +60,7 @@ def create_app(
     app = FastAPI(
         title=cfg.app_name,
         version=cfg.app_version,
-        description="Code-Level Guardrailed AI Agent Platform (v0.4.0 Hybrid RAG & SKILL.md)",
+        description="Code-Level Guardrailed AI Agent Platform (v0.5.0 LangGraph & Console)",
     )
 
     repo_root = Path(__file__).resolve().parents[2]
@@ -76,7 +79,14 @@ def create_app(
     tool_registry = MCPGuardedToolRegistry()
     skill_loader = SkillLoader(skills_dir or (repo_root / "skills"))
     active_llm = llm_client or _build_llm_client(cfg)
-    agent_engine = ReActAgentEngine(
+    native_agent_engine = ReActAgentEngine(
+        llm_client=active_llm,
+        tool_registry=tool_registry,
+        policy_engine=policy_engine,
+        skill_loader=skill_loader,
+        max_steps=cfg.agent_max_steps,
+    )
+    graph_agent_engine = LangGraphAgentEngine(
         llm_client=active_llm,
         tool_registry=tool_registry,
         policy_engine=policy_engine,
@@ -93,7 +103,9 @@ def create_app(
     app.state.policy_engine = policy_engine
     app.state.tool_registry = tool_registry
     app.state.skill_loader = skill_loader
-    app.state.agent_engine = agent_engine
+    app.state.native_agent_engine = native_agent_engine
+    app.state.graph_agent_engine = graph_agent_engine
+    app.state.agent_engine = graph_agent_engine
 
     app.add_middleware(
         CORSMiddleware,
@@ -112,14 +124,15 @@ def create_app(
         return response
 
     @app.get("/health", tags=["system"])
-    def health_check() -> dict[str, str]:
+    def health_check() -> dict[str, object]:
         return {
             "status": "ok",
             "service": cfg.app_name,
             "version": cfg.app_version,
             "session_backend": type(app.state.session_store).__name__,
             "llm_backend": type(active_llm).__name__,
-            "mcp_server": tool_registry.mcp_server.name,
+            "default_engine": "langgraph",
+            "mcp_servers": tool_registry.list_servers(),
         }
 
     app.include_router(auth_router)
@@ -127,6 +140,15 @@ def create_app(
     app.include_router(sandbox_router)
     app.include_router(knowledge_router)
     app.include_router(stream_router)
+
+    frontend_dir = repo_root / "frontend"
+    if frontend_dir.exists():
+        app.mount("/static", StaticFiles(directory=str(frontend_dir)), name="static")
+
+        @app.get("/", include_in_schema=False)
+        def serve_console() -> FileResponse:
+            return FileResponse(frontend_dir / "index.html")
+
     return app
 
 

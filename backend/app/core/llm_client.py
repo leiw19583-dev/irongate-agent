@@ -141,6 +141,30 @@ class RuleBasedMockLLMClient(BaseLLMClient):
                 tool_args={"device_id": "CRANE-02", "zone": "zone_b"},
             )
 
+        # Plugin B Ops: summarize error codes or search redacted service logs
+        if "错误码" in query or "error code" in lower_q or "summarize" in lower_q:
+            return LLMDecision(
+                thought="Aggregating structured E_* error codes via Plugin B ops MCP server.",
+                action_type="tool_call",
+                tool_name="summarize_error_codes",
+                tool_args={},
+            )
+
+        if "日志" in query or "log" in lower_q or "e_db" in lower_q or "e_auth" in lower_q:
+            kw = ""
+            if "e_db" in lower_q or "db" in lower_q or "连接池" in query:
+                kw = "E_DB_POOL_EXHAUSTED"
+            elif "e_auth" in lower_q or "token" in lower_q or "auth" in lower_q:
+                kw = "E_AUTH_REPLAY"
+            elif "modbus" in lower_q or "超时" in query:
+                kw = "E_MODBUS_TIMEOUT"
+            return LLMDecision(
+                thought=f"Searching redacted service logs (keyword='{kw}') via Plugin B MCP.",
+                action_type="tool_call",
+                tool_name="search_service_logs",
+                tool_args={"keyword": kw, "level": "", "limit": 10},
+            )
+
         # High-risk L3 action: emergency stop on a device
         if "estop" in lower_q or "停机" in query or "急停" in query:
             dev_match = re.search(r"(CRANE-\d+|GATE-\d+|SILO-\d+)", query, flags=re.IGNORECASE)

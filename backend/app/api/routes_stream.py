@@ -11,7 +11,6 @@ from pydantic import BaseModel, Field
 
 from app.auth.rbac import Principal, can_access_scope
 from app.auth.security import get_current_principal
-from app.core.react_loop import ReActAgentEngine
 from app.storage.database import AuditDatabase
 
 router = APIRouter(prefix="/api/v1/agent", tags=["agent-stream"])
@@ -23,6 +22,7 @@ class AgentStreamRequest(BaseModel):
     session_id: str = Field(default="default-session", min_length=1, max_length=64)
     approval_token: str | None = Field(default=None, max_length=256)
     skill_name: str | None = Field(default=None, max_length=64)
+    engine: str = Field(default="langgraph", pattern="^(langgraph|native_react)$")
 
 
 def _format_sse(event: str, data: dict[str, object]) -> str:
@@ -38,7 +38,11 @@ async def stream_agent(
     principal: Principal = Depends(get_current_principal),
 ) -> StreamingResponse:
     audit_db: AuditDatabase = request.app.state.audit_db
-    agent_engine: ReActAgentEngine = request.app.state.agent_engine
+    agent_engine = (
+        request.app.state.native_agent_engine
+        if body.engine == "native_react"
+        else request.app.state.graph_agent_engine
+    )
     request_id: str = request.state.request_id
 
     # L1 Code-Level Entry Guard: enforce zone scope BEFORE entering ReAct loop

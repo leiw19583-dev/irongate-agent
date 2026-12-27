@@ -11,6 +11,7 @@ COPY backend/pyproject.toml ./backend/pyproject.toml
 COPY sandboxes ./sandboxes
 COPY mcp_servers ./mcp_servers
 COPY skills ./skills
+COPY frontend ./frontend
 
 WORKDIR /app/backend
 ENV PYTHONPATH=/app:/app/backend

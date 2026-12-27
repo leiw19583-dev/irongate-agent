@@ -27,10 +27,12 @@ def list_mcp_tools(
     registry: MCPGuardedToolRegistry = request.app.state.tool_registry
     return {
         "server": registry.mcp_server.name,
+        "servers": registry.list_servers(),
         "viewer_role": principal.role.value,
         "tools": [
             {
                 "name": spec.name,
+                "mcp_server": registry.get_server_name(spec.name),
                 "tier": spec.tier.value,
                 "required_permission": spec.required_permission,
                 "requires_sql_ast": spec.requires_sql_ast,
