@@ -37,7 +37,7 @@ flowchart TD
 - [x] **`v0.1.0`**: FastAPI async foundation, JWT + revocable session auth, RBAC role/scope enforcement, SSE streaming diagnostic skeleton, SQLite audit log, pytest suite, Docker & GitHub Actions CI.
 - [x] **`v0.2.0`**: Native framework-free ReAct loop + Loop Guard circuit breaker + Code-level 3-tier `PolicyEngine` (L1 RBAC param guard, L2 `sqlglot` SQL AST read-only guard, L3 `args_hash`-bound single-use HITL approval tokens) + 14 red-team tests (20/20 passing).
 - [x] **`v0.3.0`**: Official `FastMCP` tool server (5 tools, verified over real `stdio` subprocess handshake) + standalone desensitized Industrial Device Fault Simulator (Modbus holding registers 40001–40005, 6 fault scenarios, CLI) + `AGENTS.md` / `AGENT_HANDOFF.md` multi-agent governance.
-- [ ] **`v0.4.0`**: Hybrid RAG (BM25 + Vector RRF + Rerank + line-level citations) + `SKILL.md` hot loader.
+- [x] **`v0.4.0`**: Hybrid RAG (`BM25 + Dense Vector RRF + Rerank` with exact `file:Lstart-Lend` citations over desensitized SOP manuals) + `SKILL.md` mtime hot-loader + `L1_SKILL_ALLOWLIST` code-level enforcement + multi-step cited diagnosis via FastMCP (`search_maintenance_manual`, 6 MCP tools total).
 - [ ] **`v0.5.0`**: `LangGraph` state machine + L3 HITL signed approval flow + Plugin B (Ops sandbox) + minimal Web console.
 - [ ] **`v0.6.0`**: 50+ Red-team security & diagnosis accuracy Eval CI with automated metrics reporting.
 - [ ] **`v1.0.0`**: Full release, acceptance report, demo GIFs, and benchmark summary.

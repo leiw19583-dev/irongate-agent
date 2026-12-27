@@ -63,3 +63,19 @@
 - **Context**: Standard MCP servers expose tools uniformly, but MCP itself does not enforce domain RBAC data scopes, SQL AST read-only checks, or L3 single-use approval tokens.
 - **Decision**: Build `mcp_servers/industrial_sandbox_mcp.py` on the official `mcp` SDK (`FastMCP`) so external MCP hosts can connect over standard `stdio`, while routing IronGate's internal calls through `MCPGuardedToolRegistry` -> `PolicyEngine` -> `FastMCP.call_tool`. Verify real cross-process JSON-RPC handshake in CI via `mcp.client.stdio`.
 - **Trade-offs**: Gives standard MCP interoperability and real subprocess verification without sacrificing sub-millisecond in-process unit test speed or code-level security interception.
+
+---
+
+## ADR-008: Why Hybrid BM25 + Dense Vector RRF + Line-Level Citations for Industrial RAG?
+
+- **Status**: Accepted (`v0.4.0`)
+- **Context**: Industrial maintenance queries mix exact identifiers (`ALM-MAG-001`, `CRANE-01`, `40003`) with colloquial Chinese descriptions ("吊车吸力不够"). Pure dense embeddings frequently confuse numeric register/alarm codes, while pure keyword search misses paraphrases.
+- **Decision**: Implement `LineAwareMarkdownChunker` preserving exact 1-based line ranges (`file:Lstart-Lend`) with contextual document-title headers, fuse Okapi BM25 and L2-normalized character n-gram dense similarity via Reciprocal Rank Fusion (`k=60`), and apply an identifier/header boost reranker. Keep `BaseEmbedder` pluggable for remote API embeddings.
+
+---
+
+## ADR-009: Why Enforce `SKILL.md` Tool Allowlists in `PolicyEngine` Rather Than Prompt Text?
+
+- **Status**: Accepted (`v0.4.0`)
+- **Context**: Declarative `SKILL.md` files define domain workflows and permitted tools. If `allowed_tools` is only injected as a system prompt instruction, prompt injection inside a read-only audit skill (`db-ops-audit`) can still trick the model into invoking `trigger_device_estop`.
+- **Decision**: Parse `SKILL.md` YAML frontmatter with mtime-based hot reload (`SkillLoader`) and pass `allowed_tools` directly into `PolicyEngine.evaluate()` as `L1_SKILL_ALLOWLIST`. Out-of-scope tools are deterministically blocked before reaching L2/L3 or MCP execution.

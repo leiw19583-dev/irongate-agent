@@ -67,6 +67,7 @@ def test_mcp_tool_catalog_exposes_five_tools_with_tiers(client: TestClient) -> N
         "get_device_status",
         "read_modbus_registers",
         "list_active_alarms",
+        "search_maintenance_manual",
         "run_readonly_sql",
         "trigger_device_estop",
     }
@@ -183,6 +184,7 @@ def test_real_subprocess_stdio_mcp_handshake_and_tool_call() -> None:
         "get_device_status",
         "read_modbus_registers",
         "list_active_alarms",
+        "search_maintenance_manual",
         "run_readonly_sql",
         "trigger_device_estop",
     }

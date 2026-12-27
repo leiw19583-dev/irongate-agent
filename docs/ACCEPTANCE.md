@@ -59,3 +59,19 @@ cd backend
 - `ruff check app tests ../sandboxes ../mcp_servers`: **PASS** (`All checks passed!`)
 - `pytest -v`: **PASS** (`24 passed in 7.48s`, including real cross-process `stdio` MCP handshake & tool call test)
 - `python -m sandboxes.device_sim --device CRANE-01 --scenario overheat --modbus`: **PASS** (returned decoded registers `40001-40005` with `coil_temp_c=92.5` and `ALM-TEMP-003`)
+
+---
+
+## `v0.4.0` — Hybrid RAG & `SKILL.md` Hot-Loader Gate (2026-12-27)
+
+### Scope
+- 4 desensitized industrial SOP manuals (`sandboxes/manuals/*.md`) with exact alarm codes & register specs
+- `LineAwareMarkdownChunker` preserving exact `file:Lstart-Lend` line citations + contextual doc headers
+- `HybridManualRetriever`: Okapi BM25 + L2-normalized char n-gram dense vector + RRF (`k=60`) + identifier/header reranker + `compare` mode
+- 6th FastMCP tool `search_maintenance_manual` + multi-step cited ReAct diagnosis loop
+- `SkillLoader` mtime hot-reload over `skills/*/SKILL.md` + `L1_SKILL_ALLOWLIST` code-level enforcement in `PolicyEngine`
+- New APIs: `GET /api/v1/skills` and `POST /api/v1/rag/search`
+
+### Verification Results (Observed 2026-12-27, Python 3.11.3, Windows)
+- `ruff check app tests ../sandboxes ../mcp_servers`: **PASS** (`All checks passed!`)
+- `pytest -v`: **PASS** (`29 passed in 8.95s`, including hot reload, L1 Skill allowlist red-team block, hybrid RAG citations, and 3-step cited ReAct+MCP loop)

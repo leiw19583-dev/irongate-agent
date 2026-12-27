@@ -37,7 +37,7 @@ uvicorn app.main:app --reload --port 8000
 - [x] **`v0.1.0`**：FastAPI 异步底座、JWT + 服务端可吊销会话认证、RBAC 权限与数据域校验、SSE 流式诊断骨架、SQLite 审计日志、全套 `pytest` 单测、Docker Compose 与 GitHub Actions CI。
 - [x] **`v0.2.0`**：纯原生无框架 ReAct 推理循环 + 防死循环熔断 + 代码级三档 `PolicyEngine`（L1 参数跨区硬拦、L2 `sqlglot` SQL AST 物理防删库、L3 绑定 `args_hash` 的一次性防重放审批令牌）+ 14 项红队安全测试（全量 20/20 通过）。
 - [x] **`v0.3.0`**：官方 `FastMCP` 标准化工具服务端（5 工具，含真实 `stdio` 跨进程握手测试）+ 独立脱敏工业设备故障仿真沙箱（Modbus 40001–40005 寄存器、6 种故障注入与 CLI）+ `AGENTS.md` 与 `docs/AGENT_HANDOFF.md` 全 Agent 共同维护规范。
-- [ ] **`v0.4.0`**：混合检索 RAG（BM25 + 向量 RRF + Rerank + 行级出处溯源）+ `SKILL.md` 热加载器。
+- [x] **`v0.4.0`**：混合检索 RAG（`BM25 + 稠密向量 RRF + Rerank` + 精确 `file:L起-L止` 行级出处溯源）+ `SKILL.md` 热加载器 + `L1_SKILL_ALLOWLIST` 代码级技能工具白名单硬拦 + 第 6 个 MCP 工具 `search_maintenance_manual` 与多步 ReAct 溯源诊断闭环。
 - [ ] **`v0.5.0`**：LangGraph 状态机 + L3 HITL 审批令牌防重放闭环 + 插件 B + 极简可观测控制台。
 - [ ] **`v0.6.0`**：50+ 红队安全攻击与准确率 Eval 自动化评测接入 CI。
 - [ ] **`v1.0.0`**：正式版发布、验收文档与演示动图收口。
