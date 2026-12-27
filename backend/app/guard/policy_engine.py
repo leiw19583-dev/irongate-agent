@@ -60,8 +60,20 @@ class PolicyEngine:
         tool_args: dict[str, Any],
         zone_scope: str,
         approval_token: str | None = None,
+        allowed_tools_override: frozenset[str] | None = None,
+        active_skill_name: str | None = None,
     ) -> GuardDecision:
         sanitized = dict(tool_args)
+
+        # ---- Tier L1-Skill: Deterministic SKILL.md Tool Allowlist Guard ----
+        if allowed_tools_override is not None and tool_spec.name not in allowed_tools_override:
+            reason = (
+                f"L1 Skill Allowlist Guard blocked tool '{tool_spec.name}': "
+                f"active skill '{active_skill_name}' only permits "
+                f"{sorted(allowed_tools_override)}."
+            )
+            self._audit(request_id, principal, tool_spec.name, zone_scope, "DENY", reason)
+            return GuardDecision(decision="DENY", tier="L1_SKILL_ALLOWLIST", reason=reason)
 
         # ---- Tier L1: Deterministic RBAC Permission & Zone Scope Guard ----
         if not has_permission(principal, tool_spec.required_permission):
