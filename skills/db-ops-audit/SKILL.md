@@ -1,18 +1,27 @@
 ---
 name: db-ops-audit
-description: Read-only warehouse database and alarm inspection workflow strictly restricted to L1/L2 tools.
+description: Read-only warehouse database, service log, and alarm inspection workflow strictly restricted to L1/L2 tools.
 triggers:
   - "sql:"
   - inventory
   - database
+  - log
+  - error
+  - e_db
+  - e_modbus
   - 库存
   - 台账
   - 查表
   - 数据库
+  - 日志
+  - 报错
+  - 错误码
 allowed_tools:
   - run_readonly_sql
   - list_active_alarms
   - search_maintenance_manual
+  - search_service_logs
+  - summarize_error_codes
 max_risk_tier: L2_VALIDATED_QUERY
 ---
 

@@ -1,0 +1,9 @@
+2026-12-27T01:10:02Z | INFO  | gateway-api  | REQ-1001 | Health probe OK (latency=4ms)
+2026-12-27T01:12:18Z | WARN  | edge-modbus  | REQ-1002 | E_MODBUS_TIMEOUT device=CRANE-01 retry=1/3 latency=1205ms
+2026-12-27T01:12:24Z | ERROR | edge-modbus  | REQ-1003 | E_MODBUS_TIMEOUT device=CRANE-01 register=40003 magnet_current=12.4A
+2026-12-27T01:15:40Z | ERROR | auth-guard   | REQ-1004 | E_AUTH_REPLAY revoked token rejected header="Bearer eyJhbGciOi.fake_secret_token_999"
+2026-12-27T01:18:05Z | WARN  | redis-cache  | REQ-1005 | E_REDIS_LATENCY p95=182ms pool_used=46/50
+2026-12-27T01:19:11Z | ERROR | wms-worker   | REQ-1006 | E_DB_POOL_EXHAUSTED active=50/50 dsn="mysql://ops:SuperSecretPwd123@10.0.0.5/wms"
+2026-12-27T01:20:09Z | ERROR | wms-worker   | REQ-1007 | E_DB_POOL_EXHAUSTED queue_wait_ms=4210 slot=A01
+2026-12-27T01:22:33Z | ERROR | edge-modbus  | REQ-1008 | E_MODBUS_TIMEOUT device=GATE-02 heartbeat_age=47s
+2026-12-27T01:25:00Z | INFO  | wms-worker   | REQ-1009 | Connection pool recovered active=12/50

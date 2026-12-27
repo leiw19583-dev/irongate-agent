@@ -1,4 +1,4 @@
-"""MCP adapter wrapping official FastMCP tools with IronGate L1/L2/L3 risk metadata."""
+"""Multi-server MCP adapter wrapping official FastMCP tools with L1/L2/L3 risk metadata."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 from mcp_servers.industrial_sandbox_mcp import build_industrial_mcp_server
+from mcp_servers.ops_diagnostics_mcp import OpsLogAnalyzer, build_ops_mcp_server
 from sandboxes.device_sim.simulator import IndustrialDeviceSimulator
 
 from app.guard.policy_engine import RiskTier, ToolSpec
@@ -65,6 +66,27 @@ INDUSTRIAL_MCP_SPECS: dict[str, ToolSpec] = {
     ),
 }
 
+OPS_MCP_SPECS: dict[str, ToolSpec] = {
+    "search_service_logs": ToolSpec(
+        name="search_service_logs",
+        tier=RiskTier.L1_READ_ONLY,
+        required_permission="device:read",
+        description=(
+            "Search synthetic service logs by keyword/level with automatic "
+            "code-level credential redaction via Plugin B MCP."
+        ),
+    ),
+    "summarize_error_codes": ToolSpec(
+        name="summarize_error_codes",
+        tier=RiskTier.L1_READ_ONLY,
+        required_permission="device:read",
+        description=(
+            "Aggregate and rank structured E_* error codes across service logs "
+            "via Plugin B MCP."
+        ),
+    ),
+}
+
 
 def _decode_mcp_result(raw_result: Any) -> dict[str, Any]:
     """Normalize FastMCP call_tool return shapes (tuple/dict/ContentBlock list) to a dict."""
@@ -85,7 +107,7 @@ def _decode_mcp_result(raw_result: Any) -> dict[str, Any]:
 
 
 class MCPGuardedToolRegistry:
-    """Bridges ReActAgentEngine -> PolicyEngine -> official FastMCP server."""
+    """Routes PolicyEngine-approved tool calls across Plugin A & Plugin B FastMCP servers."""
 
     def __init__(
         self,
@@ -93,13 +115,32 @@ class MCPGuardedToolRegistry:
         mcp_server: FastMCP | None = None,
         simulator: IndustrialDeviceSimulator | None = None,
         retriever: HybridManualRetriever | None = None,
+        ops_mcp_server: FastMCP | None = None,
+        ops_analyzer: OpsLogAnalyzer | None = None,
     ) -> None:
         if mcp_server is None:
             mcp_server, simulator, retriever = build_industrial_mcp_server(simulator, retriever)
+        if ops_mcp_server is None:
+            ops_mcp_server, ops_analyzer = build_ops_mcp_server(ops_analyzer)
+
         self.mcp_server = mcp_server
+        self.ops_mcp_server = ops_mcp_server
         self.simulator = simulator or IndustrialDeviceSimulator()
         self.retriever = retriever
-        self._specs = dict(INDUSTRIAL_MCP_SPECS)
+        self.ops_analyzer = ops_analyzer
+
+        self._specs: dict[str, ToolSpec] = {**INDUSTRIAL_MCP_SPECS, **OPS_MCP_SPECS}
+        self._tool_server_map: dict[str, FastMCP] = {
+            **{name: self.mcp_server for name in INDUSTRIAL_MCP_SPECS},
+            **{name: self.ops_mcp_server for name in OPS_MCP_SPECS},
+        }
+
+    def list_servers(self) -> list[str]:
+        return [self.mcp_server.name, self.ops_mcp_server.name]
+
+    def get_server_name(self, tool_name: str) -> str:
+        srv = self._tool_server_map.get(tool_name)
+        return srv.name if srv else "unknown"
 
     def get_spec(self, tool_name: str) -> ToolSpec | None:
         return self._specs.get(tool_name)
@@ -111,6 +152,7 @@ class MCPGuardedToolRegistry:
         return self.simulator.get_device_snapshot(device_id)
 
     async def execute(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
-        """Dispatch a PolicyEngine-approved tool invocation through official FastMCP."""
-        raw = await self.mcp_server.call_tool(tool_name, args)
+        """Dispatch a PolicyEngine-approved tool invocation through its target FastMCP server."""
+        server = self._tool_server_map[tool_name]
+        raw = await server.call_tool(tool_name, args)
         return _decode_mcp_result(raw)
