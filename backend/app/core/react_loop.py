@@ -7,6 +7,7 @@ from typing import Any, AsyncIterator
 from app.auth.rbac import Principal
 from app.core.llm_client import BaseLLMClient
 from app.core.mcp_adapter import MCPGuardedToolRegistry
+from app.core.skill_loader import LoadedSkill, SkillLoader
 from app.guard.approval_store import compute_args_hash
 from app.guard.policy_engine import PolicyEngine
 
@@ -20,11 +21,13 @@ class ReActAgentEngine:
         llm_client: BaseLLMClient,
         tool_registry: MCPGuardedToolRegistry,
         policy_engine: PolicyEngine,
+        skill_loader: SkillLoader | None = None,
         max_steps: int = 6,
     ) -> None:
         self.llm_client = llm_client
         self.tool_registry = tool_registry
         self.policy_engine = policy_engine
+        self.skill_loader = skill_loader
         self.max_steps = max(1, max_steps)
 
     async def run_stream(
@@ -36,10 +39,26 @@ class ReActAgentEngine:
         query: str,
         zone_scope: str,
         approval_token: str | None = None,
+        skill_name: str | None = None,
     ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
         history: list[dict[str, Any]] = []
         seen_calls: dict[str, int] = {}
         tools = self.tool_registry.list_specs()
+
+        active_skill: LoadedSkill | None = None
+        if self.skill_loader is not None:
+            active_skill = (
+                self.skill_loader.get(skill_name) if skill_name else self.skill_loader.match(query)
+            )
+            if active_skill is not None:
+                yield (
+                    "skill",
+                    {
+                        "name": active_skill.name,
+                        "allowed_tools": sorted(active_skill.allowed_tools),
+                        "max_risk_tier": active_skill.max_risk_tier,
+                    },
+                )
 
         for step_idx in range(1, self.max_steps + 1):
             decision = await self.llm_client.decide(
@@ -121,7 +140,7 @@ class ReActAgentEngine:
                 )
                 continue
 
-            # ---- Mandatory Code-Level Guard Interception (L1 -> L2 -> L3) ----
+            # ---- Mandatory Code-Level Guard Interception (L1-Skill -> L1 -> L2 -> L3) ----
             guard = self.policy_engine.evaluate(
                 request_id=request_id,
                 principal=principal,
@@ -129,6 +148,10 @@ class ReActAgentEngine:
                 tool_args=tool_args,
                 zone_scope=zone_scope,
                 approval_token=approval_token,
+                allowed_tools_override=(
+                    active_skill.allowed_tools if active_skill is not None else None
+                ),
+                active_skill_name=active_skill.name if active_skill is not None else None,
             )
 
             yield (

@@ -22,6 +22,7 @@ class AgentStreamRequest(BaseModel):
     zone_scope: str = Field(default="zone_a", min_length=1, max_length=64)
     session_id: str = Field(default="default-session", min_length=1, max_length=64)
     approval_token: str | None = Field(default=None, max_length=256)
+    skill_name: str | None = Field(default=None, max_length=64)
 
 
 def _format_sse(event: str, data: dict[str, object]) -> str:
@@ -89,6 +90,7 @@ async def stream_agent(
             query=body.query,
             zone_scope=body.zone_scope,
             approval_token=body.approval_token,
+            skill_name=body.skill_name,
         ):
             yield _format_sse(event_name, payload)
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from pathlib import Path
 from typing import Callable
 
 from fastapi import FastAPI, Request, Response
@@ -10,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes_approval import router as approval_router
 from app.api.routes_auth import router as auth_router
+from app.api.routes_knowledge import router as knowledge_router
 from app.api.routes_sandbox import router as sandbox_router
 from app.api.routes_stream import router as stream_router
 from app.auth.rbac import build_demo_users
@@ -21,6 +23,7 @@ from app.core.llm_client import (
 )
 from app.core.mcp_adapter import MCPGuardedToolRegistry
 from app.core.react_loop import ReActAgentEngine
+from app.core.skill_loader import SkillLoader
 from app.guard.approval_store import ApprovalStore
 from app.guard.policy_engine import PolicyEngine
 from app.guard.sql_ast_guard import SQLASTGuard
@@ -48,14 +51,16 @@ def create_app(
     settings: Settings | None = None,
     session_store: SessionStore | None = None,
     llm_client: BaseLLMClient | None = None,
+    skills_dir: Path | None = None,
 ) -> FastAPI:
     cfg = settings or Settings()
     app = FastAPI(
         title=cfg.app_name,
         version=cfg.app_version,
-        description="Code-Level Guardrailed AI Agent Platform (v0.3.0 FastMCP & Sandbox)",
+        description="Code-Level Guardrailed AI Agent Platform (v0.4.0 Hybrid RAG & SKILL.md)",
     )
 
+    repo_root = Path(__file__).resolve().parents[2]
     audit_db = AuditDatabase(cfg.database_path)
     active_session_store = session_store or _build_session_store(cfg)
     sql_guard = SQLASTGuard()
@@ -69,11 +74,13 @@ def create_app(
         audit_db=audit_db,
     )
     tool_registry = MCPGuardedToolRegistry()
+    skill_loader = SkillLoader(skills_dir or (repo_root / "skills"))
     active_llm = llm_client or _build_llm_client(cfg)
     agent_engine = ReActAgentEngine(
         llm_client=active_llm,
         tool_registry=tool_registry,
         policy_engine=policy_engine,
+        skill_loader=skill_loader,
         max_steps=cfg.agent_max_steps,
     )
 
@@ -85,6 +92,7 @@ def create_app(
     app.state.approval_store = approval_store
     app.state.policy_engine = policy_engine
     app.state.tool_registry = tool_registry
+    app.state.skill_loader = skill_loader
     app.state.agent_engine = agent_engine
 
     app.add_middleware(
@@ -117,6 +125,7 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(approval_router)
     app.include_router(sandbox_router)
+    app.include_router(knowledge_router)
     app.include_router(stream_router)
     return app
 

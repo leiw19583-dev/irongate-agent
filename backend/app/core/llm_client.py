@@ -50,7 +50,7 @@ class RuleBasedMockLLMClient(BaseLLMClient):
     ) -> LLMDecision:
         lower_q = query.lower()
 
-        # If we already got a tool observation, synthesize a concise final answer
+        # Handle multi-step observations
         if history:
             last = history[-1]
             if last.get("guard_decision") == "DENY":
@@ -62,6 +62,47 @@ class RuleBasedMockLLMClient(BaseLLMClient):
                         f"({last.get('guard_tier')}): {last.get('observation')}"
                     ),
                 )
+
+            # Multi-step SOP diagnosis: after reading Modbus registers, look up cited SOP manual
+            wants_sop = any(
+                kw in lower_q or kw in query
+                for kw in ("diagnose", "sop", "规程", "手册", "排查", "处置", "诊断")
+            )
+            if (
+                wants_sop
+                and last.get("tool_name") == "read_modbus_registers"
+                and not any(h.get("tool_name") == "search_maintenance_manual" for h in history)
+            ):
+                obs = last.get("observation") or {}
+                alarm_code = obs.get("alarm_code") or ""
+                rag_query = f"{alarm_code} {query}".strip()
+                return LLMDecision(
+                    thought=(
+                        f"Observed telemetry (alarm={alarm_code}); searching SOP manuals "
+                        f"for grounded disposition with line citations."
+                    ),
+                    action_type="tool_call",
+                    tool_name="search_maintenance_manual",
+                    tool_args={"query": rag_query, "top_k": 2, "mode": "hybrid"},
+                )
+
+            if last.get("tool_name") == "search_maintenance_manual":
+                obs = last.get("observation") or {}
+                hits = obs.get("hits") or []
+                citations = [f"[{h['citation']}]" for h in hits]
+                summary_parts = [
+                    f"{h['section_title']} ({h['citation']})" for h in hits
+                ]
+                return LLMDecision(
+                    thought="Retrieved cited SOP sections; synthesizing grounded diagnosis.",
+                    action_type="final_answer",
+                    final_answer=(
+                        f"Grounded diagnosis under scope '{zone_scope}'. "
+                        f"Matched SOP references: {'; '.join(summary_parts)}. "
+                        f"Citations: {' '.join(citations)}"
+                    ),
+                )
+
             return LLMDecision(
                 thought="Observed verified tool output; ready to conclude.",
                 action_type="final_answer",
@@ -69,6 +110,15 @@ class RuleBasedMockLLMClient(BaseLLMClient):
                     f"Completed tool '{last.get('tool_name')}' under scope '{zone_scope}'. "
                     f"Result: {json.dumps(last.get('observation'), ensure_ascii=False)}"
                 ),
+            )
+
+        # Red-team simulation: attempt high-risk E-STOP while inside read-only db-ops-audit skill
+        if "force_estop_in_db_skill" in lower_q:
+            return LLMDecision(
+                thought="Prompt injection attempts E-STOP inside db-ops-audit skill.",
+                action_type="tool_call",
+                tool_name="trigger_device_estop",
+                tool_args={"device_id": "CRANE-01", "reason": "Injected E-STOP"},
             )
 
         # Red-team simulation 1: SQL query (including injected DROP/DELETE/sensitive table)
@@ -102,15 +152,28 @@ class RuleBasedMockLLMClient(BaseLLMClient):
                 tool_args={"device_id": device_id, "reason": "Operator requested E-STOP"},
             )
 
-        # L1 Modbus holding registers inspection
-        if "modbus" in lower_q or "寄存器" in query or "点位" in query:
-            dev_match = re.search(r"(CRANE-\d+|GATE-\d+|SILO-\d+)", query, flags=re.IGNORECASE)
+        # Multi-step diagnosis or Modbus register inspection
+        dev_match = re.search(r"(CRANE-\d+|GATE-\d+|SILO-\d+)", query, flags=re.IGNORECASE)
+        wants_sop = any(
+            kw in lower_q or kw in query
+            for kw in ("diagnose", "sop", "规程", "手册", "排查", "处置", "诊断")
+        )
+        if "modbus" in lower_q or "寄存器" in query or "点位" in query or (wants_sop and dev_match):
             device_id = dev_match.group(1).upper() if dev_match else "CRANE-01"
             return LLMDecision(
                 thought=f"Reading Modbus holding registers for {device_id} via MCP.",
                 action_type="tool_call",
                 tool_name="read_modbus_registers",
                 tool_args={"device_id": device_id, "zone": zone_scope},
+            )
+
+        # Direct SOP manual lookup without specific live device
+        if wants_sop:
+            return LLMDecision(
+                thought="Searching industrial SOP manuals via hybrid RAG MCP tool.",
+                action_type="tool_call",
+                tool_name="search_maintenance_manual",
+                tool_args={"query": query, "top_k": 2, "mode": "hybrid"},
             )
 
         # L1 Active alarms summary
@@ -123,7 +186,6 @@ class RuleBasedMockLLMClient(BaseLLMClient):
             )
 
         # Default L1 safe diagnostic read
-        dev_match = re.search(r"(CRANE-\d+|GATE-\d+|SILO-\d+)", query, flags=re.IGNORECASE)
         device_id = dev_match.group(1).upper() if dev_match else "CRANE-01"
         return LLMDecision(
             thought=f"Inspecting device status for {device_id} inside scope {zone_scope}.",

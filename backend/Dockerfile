@@ -10,6 +10,7 @@ COPY backend/tests ./backend/tests
 COPY backend/pyproject.toml ./backend/pyproject.toml
 COPY sandboxes ./sandboxes
 COPY mcp_servers ./mcp_servers
+COPY skills ./skills
 
 WORKDIR /app/backend
 ENV PYTHONPATH=/app:/app/backend

@@ -10,6 +10,7 @@ from mcp_servers.industrial_sandbox_mcp import build_industrial_mcp_server
 from sandboxes.device_sim.simulator import IndustrialDeviceSimulator
 
 from app.guard.policy_engine import RiskTier, ToolSpec
+from app.rag.hybrid_retriever import HybridManualRetriever
 
 # Security metadata bound in Python code (never trusted from untrusted model prompts)
 INDUSTRIAL_MCP_SPECS: dict[str, ToolSpec] = {
@@ -33,6 +34,15 @@ INDUSTRIAL_MCP_SPECS: dict[str, ToolSpec] = {
         tier=RiskTier.L1_READ_ONLY,
         required_permission="device:read",
         description="List currently active fault alarms in the authorized zone via MCP.",
+    ),
+    "search_maintenance_manual": ToolSpec(
+        name="search_maintenance_manual",
+        tier=RiskTier.L1_READ_ONLY,
+        required_permission="device:read",
+        description=(
+            "Hybrid BM25 + Vector RRF retrieval over industrial SOP manuals "
+            "returning exact file:line citations via MCP."
+        ),
     ),
     "run_readonly_sql": ToolSpec(
         name="run_readonly_sql",
@@ -60,7 +70,6 @@ def _decode_mcp_result(raw_result: Any) -> dict[str, Any]:
     """Normalize FastMCP call_tool return shapes (tuple/dict/ContentBlock list) to a dict."""
     if isinstance(raw_result, dict):
         return raw_result
-    # FastMCP >= 1.10 may return (content_blocks, structured_dict)
     if isinstance(raw_result, tuple) and len(raw_result) == 2 and isinstance(raw_result[1], dict):
         return raw_result[1]
     if isinstance(raw_result, (list, tuple)) and raw_result:
@@ -83,11 +92,13 @@ class MCPGuardedToolRegistry:
         *,
         mcp_server: FastMCP | None = None,
         simulator: IndustrialDeviceSimulator | None = None,
+        retriever: HybridManualRetriever | None = None,
     ) -> None:
         if mcp_server is None:
-            mcp_server, simulator = build_industrial_mcp_server(simulator)
+            mcp_server, simulator, retriever = build_industrial_mcp_server(simulator, retriever)
         self.mcp_server = mcp_server
         self.simulator = simulator or IndustrialDeviceSimulator()
+        self.retriever = retriever
         self._specs = dict(INDUSTRIAL_MCP_SPECS)
 
     def get_spec(self, tool_name: str) -> ToolSpec | None:
