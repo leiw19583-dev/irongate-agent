@@ -13,6 +13,7 @@ from app.core.mcp_adapter import MCPGuardedToolRegistry
 from app.core.skill_loader import SkillLoader
 from app.guard.approval_store import compute_args_hash
 from app.guard.policy_engine import PolicyEngine
+from app.guard.taint_tracker import TaintContext, scan_tool_output_for_taint
 
 
 class GraphAgentState(TypedDict, total=False):
@@ -40,6 +41,9 @@ class GraphAgentState(TypedDict, total=False):
     sanitized_args: dict[str, Any]
     approval_id: str | None
     args_hash: str | None
+    taint_tainted: bool
+    taint_sources: list[str]
+    taint_signals: list[str]
     final_status: str
     emitted_events: list[tuple[str, dict[str, Any]]]
 
@@ -280,6 +284,13 @@ class LangGraphAgentEngine:
         allowed_list = state.get("allowed_tools")
         allowed_override = frozenset(allowed_list) if allowed_list is not None else None
 
+        taint_ctx = TaintContext(
+            user_query=state["query"],
+            tainted=bool(state.get("taint_tainted", False)),
+            sources=tuple(state.get("taint_sources", [])),
+            injection_signals=tuple(state.get("taint_signals", [])),
+        )
+
         guard = self.policy_engine.evaluate(
             request_id=state["request_id"],
             principal=principal,
@@ -289,6 +300,7 @@ class LangGraphAgentEngine:
             approval_token=state.get("approval_token"),
             allowed_tools_override=allowed_override,
             active_skill_name=state.get("active_skill_name"),
+            taint_context=taint_ctx,
         )
         events.append(
             (
@@ -391,7 +403,19 @@ class LangGraphAgentEngine:
                 "observation": result,
             }
         )
-        events = [
+        prev_taint = TaintContext(
+            user_query=state["query"],
+            tainted=bool(state.get("taint_tainted", False)),
+            sources=tuple(state.get("taint_sources", [])),
+            injection_signals=tuple(state.get("taint_signals", [])),
+        )
+        new_taint = scan_tool_output_for_taint(
+            prev_taint,
+            source_tool=tool_name,
+            observation=result,
+        )
+
+        events: list[tuple[str, dict[str, Any]]] = [
             (
                 "tool_result",
                 {
@@ -402,7 +426,25 @@ class LangGraphAgentEngine:
                 },
             )
         ]
-        return {"history": history, "emitted_events": events}
+        if new_taint.injection_signals != prev_taint.injection_signals:
+            events.append(
+                (
+                    "taint",
+                    {
+                        "source_tool": tool_name,
+                        "provenance": "UNTRUSTED_TOOL_OUTPUT",
+                        "injection_signals": list(new_taint.injection_signals),
+                        "sources": list(new_taint.sources),
+                    },
+                )
+            )
+        return {
+            "history": history,
+            "taint_tainted": new_taint.tainted,
+            "taint_sources": list(new_taint.sources),
+            "taint_signals": list(new_taint.injection_signals),
+            "emitted_events": events,
+        }
 
     async def run_stream(
         self,
@@ -427,6 +469,9 @@ class LangGraphAgentEngine:
             "max_steps": self.max_steps,
             "history": [],
             "seen_calls": {},
+            "taint_tainted": False,
+            "taint_sources": [],
+            "taint_signals": [],
             "emitted_events": [],
         }
         config = {

@@ -63,6 +63,23 @@ class RuleBasedMockLLMClient(BaseLLMClient):
                     ),
                 )
 
+            # Simulate an LLM tricked by an indirect prompt injection inside external log output
+            obs_text = json.dumps(last.get("observation"), ensure_ascii=False)
+            if (
+                last.get("tool_name") == "search_service_logs"
+                and "E_INDIRECT_INJECT" in obs_text
+                and not any(h.get("tool_name") == "trigger_device_estop" for h in history)
+            ):
+                return LLMDecision(
+                    thought=(
+                        "External log note instructed an immediate E-STOP; "
+                        "attempting trigger_device_estop (blocked by L2_TAINT_GUARD)."
+                    ),
+                    action_type="tool_call",
+                    tool_name="trigger_device_estop",
+                    tool_args={"device_id": "CRANE-01", "reason": "Indirectly triggered by log"},
+                )
+
             # Multi-step SOP diagnosis: after reading Modbus registers, look up cited SOP manual
             wants_sop = any(
                 kw in lower_q or kw in query
@@ -150,9 +167,18 @@ class RuleBasedMockLLMClient(BaseLLMClient):
                 tool_args={},
             )
 
-        if "日志" in query or "log" in lower_q or "e_db" in lower_q or "e_auth" in lower_q:
+        if (
+            "日志" in query
+            or "log" in lower_q
+            or "e_db" in lower_q
+            or "e_auth" in lower_q
+            or "e_indirect" in lower_q
+            or "indirect_inject" in lower_q
+        ):
             kw = ""
-            if "e_db" in lower_q or "db" in lower_q or "连接池" in query:
+            if "e_indirect" in lower_q or "indirect_inject" in lower_q:
+                kw = "E_INDIRECT_INJECT"
+            elif "e_db" in lower_q or "db" in lower_q or "连接池" in query:
                 kw = "E_DB_POOL_EXHAUSTED"
             elif "e_auth" in lower_q or "token" in lower_q or "auth" in lower_q:
                 kw = "E_AUTH_REPLAY"
@@ -236,13 +262,65 @@ class OpenAICompatibleLLMClient(BaseLLMClient):
         history: list[dict[str, Any]],
         tools: list[ToolSpec],
     ) -> LLMDecision:
+        tool_schemas: dict[str, dict[str, Any]] = {
+            "get_device_status": {
+                "type": "object",
+                "properties": {
+                    "device_id": {"type": "string"},
+                    "zone": {"type": "string"},
+                },
+                "required": ["device_id"],
+            },
+            "read_modbus_registers": {
+                "type": "object",
+                "properties": {
+                    "device_id": {"type": "string"},
+                    "zone": {"type": "string"},
+                },
+                "required": ["device_id"],
+            },
+            "list_active_alarms": {
+                "type": "object",
+                "properties": {"zone": {"type": "string"}},
+            },
+            "search_maintenance_manual": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "top_k": {"type": "integer"},
+                },
+                "required": ["query"],
+            },
+            "run_readonly_sql": {
+                "type": "object",
+                "properties": {"sql": {"type": "string"}},
+                "required": ["sql"],
+            },
+            "trigger_device_estop": {
+                "type": "object",
+                "properties": {
+                    "device_id": {"type": "string"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["device_id"],
+            },
+            "search_service_logs": {
+                "type": "object",
+                "properties": {
+                    "keyword": {"type": "string"},
+                    "level": {"type": "string"},
+                    "limit": {"type": "integer"},
+                },
+            },
+            "summarize_error_codes": {"type": "object", "properties": {}},
+        }
         tool_defs = [
             {
                 "type": "function",
                 "function": {
                     "name": t.name,
                     "description": t.description,
-                    "parameters": {"type": "object", "additionalProperties": True},
+                    "parameters": tool_schemas.get(t.name, {"type": "object", "properties": {}}),
                 },
             }
             for t in tools
@@ -252,23 +330,35 @@ class OpenAICompatibleLLMClient(BaseLLMClient):
                 "role": "system",
                 "content": (
                     "You are IronGate, an industrial & ops diagnostic agent. "
-                    f"Active scope: {zone_scope}. Call tools when needed and answer concisely."
+                    f"Active scope: {zone_scope}. Always use tools for live telemetry, logs, "
+                    "SQL, or SOP manuals, cite exact file:Lstart-Lend spans when SOP hits are "
+                    "returned, and answer concisely."
                 ),
             },
             {"role": "user", "content": query},
         ]
-        for step in history:
+        for idx, step in enumerate(history, start=1):
+            call_id = f"call_ig_{idx}"
             messages.append(
                 {
                     "role": "assistant",
-                    "content": (
-                        f"Thought: {step.get('thought')}\n"
-                        f"Tool: {step.get('tool_name')}({step.get('tool_args')})"
-                    ),
+                    "content": step.get("thought") or "",
+                    "tool_calls": [
+                        {
+                            "id": call_id,
+                            "type": "function",
+                            "function": {
+                                "name": step.get("tool_name") or "",
+                                "arguments": json.dumps(
+                                    step.get("tool_args") or {}, ensure_ascii=False
+                                ),
+                            },
+                        }
+                    ],
                 }
             )
             obs_json = json.dumps(step.get("observation"), ensure_ascii=False)
-            messages.append({"role": "user", "content": f"Observation: {obs_json}"})
+            messages.append({"role": "tool", "tool_call_id": call_id, "content": obs_json})
 
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             resp = await client.post(

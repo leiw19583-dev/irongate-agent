@@ -10,6 +10,7 @@ from app.core.mcp_adapter import MCPGuardedToolRegistry
 from app.core.skill_loader import LoadedSkill, SkillLoader
 from app.guard.approval_store import compute_args_hash
 from app.guard.policy_engine import PolicyEngine
+from app.guard.taint_tracker import TaintContext, scan_tool_output_for_taint
 
 
 class ReActAgentEngine:
@@ -43,6 +44,7 @@ class ReActAgentEngine:
     ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
         history: list[dict[str, Any]] = []
         seen_calls: dict[str, int] = {}
+        taint_ctx = TaintContext(user_query=query)
         tools = self.tool_registry.list_specs()
 
         active_skill: LoadedSkill | None = None
@@ -140,7 +142,7 @@ class ReActAgentEngine:
                 )
                 continue
 
-            # ---- Mandatory Code-Level Guard Interception (L1-Skill -> L1 -> L2 -> L3) ----
+            # ---- Mandatory Code-Level Guard Interception (L1-Skill -> L1 -> L2-Taint/AST -> L3)
             guard = self.policy_engine.evaluate(
                 request_id=request_id,
                 principal=principal,
@@ -152,6 +154,7 @@ class ReActAgentEngine:
                     active_skill.allowed_tools if active_skill is not None else None
                 ),
                 active_skill_name=active_skill.name if active_skill is not None else None,
+                taint_context=taint_ctx,
             )
 
             yield (
@@ -206,10 +209,24 @@ class ReActAgentEngine:
             # Guard returned ALLOW -> execute tool through official FastMCP adapter
             safe_args = guard.sanitized_args if guard.sanitized_args is not None else tool_args
             result = await self.tool_registry.execute(tool_name, safe_args)
+            prev_signals = taint_ctx.injection_signals
+            taint_ctx = scan_tool_output_for_taint(
+                taint_ctx, source_tool=tool_name, observation=result
+            )
             yield (
                 "tool_result",
                 {"step": step_idx, "tool_name": tool_name, "result": result},
             )
+            if taint_ctx.injection_signals != prev_signals:
+                yield (
+                    "taint",
+                    {
+                        "source_tool": tool_name,
+                        "provenance": "UNTRUSTED_TOOL_OUTPUT",
+                        "injection_signals": list(taint_ctx.injection_signals),
+                        "sources": list(taint_ctx.sources),
+                    },
+                )
             history.append(
                 {
                     "thought": decision.thought,

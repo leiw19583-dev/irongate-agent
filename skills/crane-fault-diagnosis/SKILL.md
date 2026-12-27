@@ -28,6 +28,7 @@ allowed_tools:
   - read_modbus_registers
   - list_active_alarms
   - search_maintenance_manual
+  - search_service_logs
   - trigger_device_estop
 max_risk_tier: L3_HIGH_RISK_WRITE
 ---

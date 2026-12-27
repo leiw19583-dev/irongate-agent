@@ -70,7 +70,7 @@ def create_app(
     app = FastAPI(
         title=cfg.app_name,
         version=cfg.app_version,
-        description="Code-Level Guardrailed AI Agent Platform (v1.0.0 Production Showcase)",
+        description="Code-Level Guardrailed AI Agent Platform (v1.1.0 CaMeL Taint & Durable HITL)",
     )
 
     repo_root = Path(__file__).resolve().parents[2]
@@ -80,6 +80,7 @@ def create_app(
     approval_store = ApprovalStore(
         secret_key=cfg.secret_key,
         default_ttl_seconds=cfg.approval_ttl_seconds,
+        db_path=cfg.database_path,
     )
     policy_engine = PolicyEngine(
         sql_guard=sql_guard,
