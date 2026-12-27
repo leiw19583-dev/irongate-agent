@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes_approval import router as approval_router
 from app.api.routes_auth import router as auth_router
+from app.api.routes_sandbox import router as sandbox_router
 from app.api.routes_stream import router as stream_router
 from app.auth.rbac import build_demo_users
 from app.config import Settings
@@ -18,8 +19,8 @@ from app.core.llm_client import (
     OpenAICompatibleLLMClient,
     RuleBasedMockLLMClient,
 )
+from app.core.mcp_adapter import MCPGuardedToolRegistry
 from app.core.react_loop import ReActAgentEngine
-from app.core.tools_demo import SandboxToolRegistry
 from app.guard.approval_store import ApprovalStore
 from app.guard.policy_engine import PolicyEngine
 from app.guard.sql_ast_guard import SQLASTGuard
@@ -52,7 +53,7 @@ def create_app(
     app = FastAPI(
         title=cfg.app_name,
         version=cfg.app_version,
-        description="Code-Level Guardrailed AI Agent Platform (v0.2.0 Guard & Native ReAct)",
+        description="Code-Level Guardrailed AI Agent Platform (v0.3.0 FastMCP & Sandbox)",
     )
 
     audit_db = AuditDatabase(cfg.database_path)
@@ -67,7 +68,7 @@ def create_app(
         approval_store=approval_store,
         audit_db=audit_db,
     )
-    tool_registry = SandboxToolRegistry()
+    tool_registry = MCPGuardedToolRegistry()
     active_llm = llm_client or _build_llm_client(cfg)
     agent_engine = ReActAgentEngine(
         llm_client=active_llm,
@@ -110,10 +111,12 @@ def create_app(
             "version": cfg.app_version,
             "session_backend": type(app.state.session_store).__name__,
             "llm_backend": type(active_llm).__name__,
+            "mcp_server": tool_registry.mcp_server.name,
         }
 
     app.include_router(auth_router)
     app.include_router(approval_router)
+    app.include_router(sandbox_router)
     app.include_router(stream_router)
     return app
 
