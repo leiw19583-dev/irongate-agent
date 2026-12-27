@@ -95,3 +95,11 @@
 - **Status**: Accepted (`v0.5.0`)
 - **Context**: Real server logs frequently leak `Bearer` tokens, DB connection-string passwords, or `secret=` query params. Passing raw log lines to an external LLM API creates severe data exfiltration risks.
 - **Decision**: Scrub every log line inside `mcp_servers/ops_diagnostics_mcp.py` (`redact_secrets`) before returning JSON over MCP, guaranteeing sensitive credentials never leave the local host or enter LLM prompts.
+
+---
+
+## ADR-012: Why Enforce a 60-Case Red-Team & Retrieval Eval Gate Directly Inside GitHub Actions CI?
+
+- **Status**: Accepted (`v0.6.0`)
+- **Context**: Agent guardrails and RAG retrieval quality silently regress whenever prompts, chunking logic, or route dependencies change. Manual spot-checking cannot prove safety claims to reviewers or interviewers.
+- **Decision**: Ship a deterministic 60-case benchmark (`30` adversarial red-team attacks + `20` retrieval ablation queries comparing `vector` / `bm25` / `hybrid` + `10` end-to-end LangGraph+MCP cases) executed on every push via `evals/run_eval.py --strict`, failing CI if red-team block rate drops below `100.0%` or Hybrid RAG Top-1 Recall drops below `90.0%`.

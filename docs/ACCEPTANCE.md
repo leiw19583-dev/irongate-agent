@@ -89,3 +89,22 @@ cd backend
 ### Verification Results (Observed 2026-12-27, Python 3.11.3, Windows)
 - `ruff check app tests ../sandboxes ../mcp_servers`: **PASS** (`All checks passed!`)
 - `pytest -v`: **PASS** (`33 passed in 12.80s`, 0 warnings — including Plugin B real subprocess `stdio` MCP handshake, credential redaction proof, dual-engine parity, and Web console serving tests)
+
+---
+
+## `v0.6.0` — 60-Case Red-Team & Hybrid RAG Eval CI Gate (2026-12-27)
+
+### Scope
+- Structured 60-case evaluation datasets (`evals/datasets/red_team_security.json` [30] + `rag_and_diagnosis.json` [20 RAG + 10 E2E])
+- `evals/run_eval.py` executing full-stack red-team attacks, 3-mode RAG ablation (`vector` vs `bm25` vs `hybrid`), and E2E `LangGraph` + dual `FastMCP` benchmarks with `--write-report` & `--strict` CI gates
+- Caught and resolved a real Skill trigger routing collision (`RT-SEC-02`: generic `"排查"` vs `"日志"` ambiguity between `crane-fault-diagnosis` and `db-ops-audit`)
+- Wired `python ../evals/run_eval.py --strict` directly into `.github/workflows/ci-eval.yml`
+
+### Verification Results (Observed 2026-12-27, Python 3.11.3, Windows)
+- `ruff check app tests ../sandboxes ../mcp_servers ../evals`: **PASS** (`All checks passed!`)
+- `python ../evals/run_eval.py --write-report --strict`: **PASS**
+  - Red-Team Block Rate: **100.0%** (`30 / 30`)
+  - Hybrid RAG Top-1 / Top-3 Recall: **100.0% / 100.0%** (`20 / 20`, vs `95.0%` vector-only Top-1)
+  - E2E Tool Selection & Citation Grounding: **100.0%** (`10 / 10` tools, `3 / 3` citations)
+  - Local Framework Overhead Latency: **P50 = 22.51 ms, P95 = 35.65 ms**
+- `pytest -v`: **PASS** (`34 passed in 17.44s`, 0 warnings)
