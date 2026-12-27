@@ -45,6 +45,26 @@ class AuditDatabase:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS l3_approvals (
+                    approval_id TEXT PRIMARY KEY,
+                    requester TEXT NOT NULL,
+                    requester_role TEXT NOT NULL,
+                    tool_name TEXT NOT NULL,
+                    zone_scope TEXT NOT NULL,
+                    tool_args_json TEXT NOT NULL,
+                    args_hash TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    expires_at_epoch REAL NOT NULL,
+                    approver TEXT,
+                    decision_note TEXT,
+                    token_hash TEXT UNIQUE
+                )
+                """
+            )
 
     def record(
         self,

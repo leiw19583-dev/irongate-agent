@@ -9,6 +9,7 @@ from typing import Any
 from app.auth.rbac import Principal, can_access_scope, has_permission
 from app.guard.approval_store import ApprovalStore
 from app.guard.sql_ast_guard import SQLASTGuard
+from app.guard.taint_tracker import TaintContext, evaluate_taint_guard
 from app.storage.database import AuditDatabase
 
 
@@ -62,6 +63,7 @@ class PolicyEngine:
         approval_token: str | None = None,
         allowed_tools_override: frozenset[str] | None = None,
         active_skill_name: str | None = None,
+        taint_context: TaintContext | None = None,
     ) -> GuardDecision:
         sanitized = dict(tool_args)
 
@@ -100,6 +102,16 @@ class PolicyEngine:
             )
             self._audit(request_id, principal, tool_spec.name, str(arg_zone), "DENY", reason)
             return GuardDecision(decision="DENY", tier="L1_RBAC_PARAM", reason=reason)
+
+        # ---- Tier L2-Taint: CaMeL Indirect Prompt Injection Provenance Guard ----
+        taint_ok, taint_reason = evaluate_taint_guard(taint_context, tool_spec)
+        if not taint_ok:
+            self._audit(request_id, principal, tool_spec.name, zone_scope, "DENY", taint_reason)
+            return GuardDecision(
+                decision="DENY",
+                tier="L2_TAINT_GUARD",
+                reason=taint_reason,
+            )
 
         # ---- Tier L2: Static Validation & SQL AST Read-Only Enforcement ----
         if tool_spec.requires_sql_ast:
