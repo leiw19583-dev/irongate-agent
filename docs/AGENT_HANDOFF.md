@@ -1,7 +1,7 @@
 # IronGate Agent · 全 Agent 共同维护交接文档
 
 > **最后更新**：2026-12-27  
-> **当前版本**：`v0.6.0`（下一里程碑：`v1.0.0` 正式收官版）  
+> **当前版本**：`v1.0.0`（正式收官发布版 🎉）  
 > **远程仓库**：https://github.com/leiw19583-dev/irongate-agent  
 > **本地路径**：`d:\claude测试\irongate-agent`（Python 3.11 虚拟环境位于 `backend\.venv`）
 
@@ -16,8 +16,8 @@
 | **`v0.3.0`** | FastMCP & Industrial Sandbox | ✅ 已发布 + CI 绿 | 官方 `mcp 1.30.0` `FastMCP` 服务端（5 工具）、独立脱敏工业设备故障仿真沙箱（4 类设备 + Modbus 40001–40005 + 6 种故障注入 + CLI）、`MCPGuardedToolRegistry`、真实跨进程 `stdio` MCP 握手测试、全 Agent 共同维护文档 |
 | **`v0.4.0`** | Hybrid RAG + `SKILL.md` | ✅ 已发布 + CI 绿 | 4 份脱敏工业运维 SOP 手册、行级出处分块（`file:L起-L止`）、**BM25 + 向量 RRF 融合 + Rerank**、第 6 个 MCP 工具 `search_maintenance_manual`、`skills/*/SKILL.md` 热加载器与 `L1_SKILL_ALLOWLIST` 代码级白名单硬拦、多步 ReAct 溯源诊断闭环 |
 | **`v0.5.0`** | LangGraph + 插件 B + Web 控制台 | ✅ 已发布 + CI 绿 | `langgraph 1.3.6` `StateGraph + MemorySaver` 默认状态机（支持与原生 ReAct 双引擎切换）、插件 B 独立 `FastMCP` 日志诊断服务端（含代码级凭据脱敏，双 Server 共 8 个 MCP 工具）、零构建 Web 可观测与 L3 一键审批控制台（挂载在 `/`） |
-| **`v0.6.0`** | Red-Team & Accuracy Eval CI | ✅ 本次交付 | 60 条结构化评测集（30 红队 + 20 RAG 三模式消融 + 10 端到端 LangGraph/MCP）、`evals/run_eval.py --strict` 接入 GitHub Actions 硬门禁、自动生成 `docs/EVAL_REPORT.md`（并真实捕获修复 1 处 Skill 路由冲突 Bug） |
-| **`v1.0.0`** | Release & Showcase | ⏳ 下一站（最终收官） | 浏览器实跑录制 2–3 张高清操作截图/GIF 嵌入 README（展示红队 SQL AST 硬拦 + L3 急停弹窗审批 + 多步 RAG 行号溯源）、补齐 `CONTRIBUTING.md`、一键启动脚本（`start.ps1` / `start.sh`）与最终 `v1.0.0` 验收发布 |
+| **`v0.6.0`** | Red-Team & Accuracy Eval CI | ✅ 已发布 + CI 绿 | 60 条结构化评测集（30 红队 + 20 RAG 三模式消融 + 10 端到端 LangGraph/MCP）、`evals/run_eval.py --strict` 接入 GitHub Actions 硬门禁、自动生成 `docs/EVAL_REPORT.md`（并真实捕获修复 1 处 Skill 路由冲突 Bug） |
+| **`v1.0.0`** | Release & Showcase | ✅ 正式收官发布 | 修复直启路径、实机抓取 3 张 2x 高清 Web 控制台演示图嵌入双语首页 README、新增一键启动脚本（`scripts/start_local.ps1/.sh`）、`CHANGELOG.md`、`CONTRIBUTING.md` 及 10 问面试突击宝典 `docs/INTERVIEW_QA.md` |
 
 ---
 
@@ -47,18 +47,12 @@
 
 ---
 
-## 三、下一任 AI 开工清单（最终收官 `v1.0.0`）
+## 三、后续维护与面试前增量扩展建议（`v1.0.0` 之后）
 
-如果你是接手收官 **`v1.0.0`（Showcase 精装与正式发布版）** 的 AI，请按以下步骤完成最后冲刺：
-
-1. **实机启动控制台并抓取高清演示素材（`docs/assets/`）**：
-   - 本地启动 `uvicorn app.main:app --port 8000`，用无头浏览器/Playwright 或真实操作抓取 3 张高颜值控制台截图（或合成演示动图）：① 多步 RAG 溯源诊断；② 红队 SQL 删库注入被 L2 `sqlglot` AST 红牌拦截；③ L3 高危急停物理冻结 → Admin 签发一次性 Token → 恢复执行与防重放；
-   - 将截图清晰嵌入 `README.md` 与 `README_CN.md` 首屏。
-2. **补齐开发者体验细节**：
-   - 新增根目录一键启动脚本 `scripts/start_local.ps1`（Windows）与 `scripts/start_local.sh`（Linux/macOS）；
-   - 新增 `CONTRIBUTING.md`、`CHANGELOG.md`（汇总 `v0.1.0` → `v1.0.0` 演进史）与 `docs/INTERVIEW_QA.md`（结合 12 篇 ADR 与真实代码行号整理 10 道面试高频问答，供作者 2 月底突击背诵与代码复盘！）。
-3. **最终回归验收与 `v1.0.0` Release**：
-   - 更新版本号至 `1.0.0`，全量跑通 `ruff`（5 目录）+ `evals/run_eval.py --write-report --strict` + `pytest -v` → 推送打 `v1.0.0` Tag 并发布正式版 GitHub Release！
+`v1.0.0` 已完整闭环全部核心工程目标。若后续需继续增加真实 Commit 绿格子或接入真实 API，推荐以下低风险增量方向：
+1. **接入真实 DeepSeek / Qwen API 实测对比**：配置 `backend/.env` 中的 `IRONGATE_LLM_API_KEY`，新增一组真实 LLM 实测对比记录追加进 `docs/EVAL_REPORT.md`；
+2. **PostgreSQL + `LangGraph PostgresSaver` 持久化适配器**：进一步提升高并发架构谈资；
+3. **面试突击复盘**：作者重点结合 `docs/INTERVIEW_QA.md`、`docs/DESIGN_DECISIONS.md`（12 篇 ADR）与 `docs/LEARNING_GUIDE_v01.md` / `v02.md` 逐行复盘核心代码并亲手提交 2–4 个红队/优化 Commit。
 
 ---
 
@@ -79,4 +73,5 @@
 | 2026-12-27 | Antigravity | 发布 `v0.3.0`（官方 `FastMCP` 5 工具服务端 + 独立脱敏工业设备故障仿真沙箱 + `MCPGuardedToolRegistry` + 跨进程 `stdio` 握手测试 + 建立 `AGENTS.md` 与本交接文档） | `ruff` 覆盖 4 目录 0 错；`pytest` 24/24（含真实跨进程 `stdio` MCP 握手）；GitHub Actions `2f1218c` 全绿 | 进入 `v0.4.0` |
 | 2026-12-27 | Antigravity | 发布 `v0.4.0`（4 份脱敏 SOP + 行级出处分块 + BM25/向量 RRF 混合检索 RAG + 第 6 个 MCP 工具 `search_maintenance_manual` + `SKILL.md` 热加载 + `L1_SKILL_ALLOWLIST` 代码级白名单硬拦 + 多步 ReAct 溯源诊断 + ADR-008/009） | `ruff` 覆盖 4 目录 0 错；`pytest` 29/29；GitHub Actions `72b850a` 全绿 | 进入 `v0.5.0` |
 | 2026-12-27 | Antigravity | 发布 `v0.5.0`（`LangGraph 1.3.6` StateGraph 默认引擎 + 插件 B 运维日志 FastMCP 服务端与凭据自动脱敏 + 双 MCP 聚合 8 工具 + 零构建 Web 可观测与 L3 审批控制台 + ADR-010/011） | `ruff` 覆盖 4 目录 0 错；`pytest` 33/33；GitHub Actions `5df050d` 全绿 | 进入 `v0.6.0` |
-| 2026-12-27 | Antigravity | 发布 `v0.6.0`（60 用例自动化红队/RAG/端到端评测套件 + `evals/run_eval.py --strict` 接入 CI 门禁 + 修复 Skill 触发词路由冲突 Bug + 生成 `docs/EVAL_REPORT.md` + ADR-012） | `ruff` 覆盖 5 目录 0 错；红队 30/30 (`100%`)、Hybrid RAG 20/20 (`100%` vs 纯向量 `95%`)、E2E 10/10 (`100%`, P95 `35.65 ms`)；`pytest` 34/34 | 下一任 AI 按第三节直接收官 `v1.0.0`（演示截图、一键脚本与 `INTERVIEW_QA.md`） |
+| 2026-12-27 | Antigravity | 发布 `v0.6.0`（60 用例自动化红队/RAG/端到端评测套件 + `evals/run_eval.py --strict` 接入 CI 门禁 + 修复 Skill 触发词路由冲突 Bug + 生成 `docs/EVAL_REPORT.md` + ADR-012） | `ruff` 覆盖 5 目录 0 错；红队 30/30 (`100%`)、Hybrid RAG 20/20 (`100%` vs 纯向量 `95%`)、E2E 10/10 (`100%`, P95 `35.65 ms`)；GitHub Actions `d4ab5c0` 全绿 | 进入 `v1.0.0` 收官 |
+| 2026-12-27 | Antigravity | 正式发布 **`v1.0.0`**（修复直启路径、实机抓 3 张 2x 演示截图嵌入双语首页、一键启动脚本、`CHANGELOG.md`、`CONTRIBUTING.md`、`docs/INTERVIEW_QA.md`） | `ruff` 5 目录 0 错；60 用例 Eval 门禁全绿；`pytest` 34/34 零警告通过 | 全面收官！作者后续专注 Python/算法基本功 + 按 `INTERVIEW_QA.md` 突击复盘 |

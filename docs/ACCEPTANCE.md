@@ -108,3 +108,19 @@ cd backend
   - E2E Tool Selection & Citation Grounding: **100.0%** (`10 / 10` tools, `3 / 3` citations)
   - Local Framework Overhead Latency: **P50 = 22.51 ms, P95 = 35.65 ms**
 - `pytest -v`: **PASS** (`34 passed in 17.44s`, 0 warnings)
+
+---
+
+## `v1.0.0` — Production Showcase & Final Release Gate (2026-12-27)
+
+### Scope
+- Verified direct `uvicorn app.main:app` startup from `backend/` with zero manual `PYTHONPATH`
+- Captured 3 live 2x Retina Web Control Plane showcase screenshots via headless Chrome CDP (`docs/assets/demo_*.png`) and embedded into `README.md` & `README_CN.md`
+- Added one-click local launchers (`scripts/start_local.ps1`, `scripts/start_local.sh`), `CHANGELOG.md`, `CONTRIBUTING.md`, and `docs/INTERVIEW_QA.md` (10 deep-dive Q&As mapped to source files & 12 ADRs)
+- Full regression across `ruff`, `pytest`, and 60-case strict Eval gate
+
+### Verification Results (Observed 2026-12-27, Python 3.11.3, Windows)
+- `ruff check app tests ../sandboxes ../mcp_servers ../evals`: **PASS** (`All checks passed!`)
+- `python ../evals/run_eval.py --strict`: **PASS** (`30/30` red-team blocked `100.0%`, Hybrid RAG `20/20` `100.0%`, E2E tools `10/10` `100.0%`, citations `3/3` `100.0%`, P50 `22.35 ms` / P95 `42.31 ms`)
+- `pytest -v`: **PASS** (`34 passed in 17.38s`, 0 warnings)
+- Live headless Chrome CDP capture against `uvicorn app.main:app`: **PASS** (3 HD screenshots visually verified)
