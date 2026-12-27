@@ -124,3 +124,17 @@ cd backend
 - `python ../evals/run_eval.py --strict`: **PASS** (`30/30` red-team blocked `100.0%`, Hybrid RAG `20/20` `100.0%`, E2E tools `10/10` `100.0%`, citations `3/3` `100.0%`, P50 `22.35 ms` / P95 `42.31 ms`)
 - `pytest -v`: **PASS** (`34 passed in 17.38s`, 0 warnings)
 - Live headless Chrome CDP capture against `uvicorn app.main:app`: **PASS** (3 HD screenshots visually verified)
+
+---
+
+## `v1.1.0` — CaMeL Taint Tracking & Durable SQLite HITL Gate (2026-12-27)
+
+### Scope
+- `taint_tracker.py` implementing CaMeL-style `UNTRUSTED_TOOL_OUTPUT` provenance tracking & `L2_TAINT_GUARD`
+- Durable SQLite `l3_approvals` table storing only `SHA-256(token)` digests with cross-restart TTL & anti-replay
+- Standard multi-turn OpenAI/DeepSeek function-calling protocol in `OpenAICompatibleLLMClient`
+
+### Verification Results (Observed 2026-12-27, Python 3.11.3, Windows)
+- `ruff check app tests ../sandboxes ../mcp_servers ../evals`: **PASS**
+- `pytest -v`: **PASS** (`38 passed in 19.39s`, 0 warnings — including dual-engine indirect injection tests & 3-boot durable approval replay test)
+- `python ../evals/run_eval.py --strict`: **PASS** (`60 / 60` gates satisfied)

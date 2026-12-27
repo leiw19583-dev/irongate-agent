@@ -2,6 +2,13 @@
 
 All notable changes to **IronGate Agent** are documented in this file.
 
+## [1.1.0] — 2026-12-27 (CaMeL Indirect Injection Taint Guard & Durable SQLite Approvals)
+### Added
+- CaMeL-inspired `TaintContext` & `L2_TAINT_GUARD` (`backend/app/guard/taint_tracker.py`, arXiv:2503.18813): tags all external MCP tool outputs as `UNTRUSTED_TOOL_OUTPUT`, detects indirect prompt injection directives, emits SSE `event: taint`, and blocks unrequested L2/L3 escalations in both `LangGraph` and `Native ReAct`.
+- Durable SQLite `l3_approvals` persistence in `ApprovalStore` storing only `SHA-256(token)` digests (`token_hash`) with wall-clock UTC TTL, preserving single-use anti-replay across server restarts.
+- Upgraded `OpenAICompatibleLLMClient` to standard multi-turn `tool_calls` + `tool` message protocol for live DeepSeek/OpenAI execution.
+- 4 new tests in `test_v11_taint_and_durable.py` (38/38 passing) + ADR-013 & ADR-014.
+
 ## [1.0.0] — 2026-12-27 (Production-Grade Showcase Release)
 ### Added
 - Live-captured 2x HD Web Control Plane showcase screenshots (`docs/assets/demo_*.png`) embedded in `README.md` & `README_CN.md`.

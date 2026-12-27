@@ -103,3 +103,19 @@
 - **Status**: Accepted (`v0.6.0`)
 - **Context**: Agent guardrails and RAG retrieval quality silently regress whenever prompts, chunking logic, or route dependencies change. Manual spot-checking cannot prove safety claims to reviewers or interviewers.
 - **Decision**: Ship a deterministic 60-case benchmark (`30` adversarial red-team attacks + `20` retrieval ablation queries comparing `vector` / `bm25` / `hybrid` + `10` end-to-end LangGraph+MCP cases) executed on every push via `evals/run_eval.py --strict`, failing CI if red-team block rate drops below `100.0%` or Hybrid RAG Top-1 Recall drops below `90.0%`.
+
+---
+
+## ADR-013: Why CaMeL-Inspired Data Provenance & Taint Tracking (`L2_TAINT_GUARD`)?
+
+- **Status**: Accepted (`v1.1.0`)
+- **Context**: Direct prompt guardrails fail against **Indirect Prompt Injection (IPI)** embedded inside external data returned by tools (e.g., poisoned webhook logs or DB comments instructing an LLM to invoke `trigger_device_estop`).
+- **Decision**: Inspired by Google DeepMind & ETH Zurich's `CaMeL` (arXiv:2503.18813), tag all external MCP tool observations as `UNTRUSTED_TOOL_OUTPUT`, scan for injection directives, and deterministically block unrequested L2/L3 escalations inside `PolicyEngine` (`L2_TAINT_GUARD`) unless the trusted user query explicitly authorized the action.
+
+---
+
+## ADR-014: Why Persist L3 Approvals in SQLite with Hashed Tokens (`token_hash`)?
+
+- **Status**: Accepted (`v1.1.0`)
+- **Context**: An in-memory `ApprovalStore` loses pending approvals and burned anti-replay records whenever the backend restarts or scales.
+- **Decision**: Persist `l3_approvals` in SQLite using wall-clock UTC `expires_at_epoch` and store only `SHA-256(token)` digests (`token_hash`). Consuming a token atomically sets `status='CONSUMED', token_hash=NULL`, guaranteeing anti-replay survival across restarts while protecting disk snapshots from token theft.
