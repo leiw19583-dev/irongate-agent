@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles  # noqa: E402
 from app.api.routes_approval import router as approval_router  # noqa: E402
 from app.api.routes_auth import router as auth_router  # noqa: E402
 from app.api.routes_knowledge import router as knowledge_router  # noqa: E402
+from app.api.routes_policy import router as policy_router  # noqa: E402
 from app.api.routes_sandbox import router as sandbox_router  # noqa: E402
 from app.api.routes_stream import router as stream_router  # noqa: E402
 from app.auth.rbac import build_demo_users  # noqa: E402
@@ -34,6 +35,7 @@ from app.core.mcp_adapter import MCPGuardedToolRegistry  # noqa: E402
 from app.core.react_loop import ReActAgentEngine  # noqa: E402
 from app.core.skill_loader import SkillLoader  # noqa: E402
 from app.guard.approval_store import ApprovalStore  # noqa: E402
+from app.guard.policy_dsl import PolicyStore  # noqa: E402
 from app.guard.policy_engine import PolicyEngine  # noqa: E402
 from app.guard.sql_ast_guard import SQLASTGuard  # noqa: E402
 from app.storage.database import AuditDatabase  # noqa: E402
@@ -65,12 +67,13 @@ def create_app(
     session_store: SessionStore | None = None,
     llm_client: BaseLLMClient | None = None,
     skills_dir: Path | None = None,
+    policy_path: Path | None = None,
 ) -> FastAPI:
     cfg = settings or Settings()
     app = FastAPI(
         title=cfg.app_name,
         version=cfg.app_version,
-        description="Code-Level Guardrailed AI Agent Platform (v1.1.0 CaMeL Taint & Durable HITL)",
+        description="Code-Level Guardrailed AI Agent Platform (v1.2.0 Policy-as-Code & MCP Proxy)",
     )
 
     repo_root = Path(__file__).resolve().parents[2]
@@ -82,10 +85,12 @@ def create_app(
         default_ttl_seconds=cfg.approval_ttl_seconds,
         db_path=cfg.database_path,
     )
+    policy_store = PolicyStore(policy_path or (repo_root / "policies" / "default_policy.yaml"))
     policy_engine = PolicyEngine(
         sql_guard=sql_guard,
         approval_store=approval_store,
         audit_db=audit_db,
+        policy_store=policy_store,
     )
     tool_registry = MCPGuardedToolRegistry()
     skill_loader = SkillLoader(skills_dir or (repo_root / "skills"))
@@ -111,6 +116,7 @@ def create_app(
     app.state.session_store = active_session_store
     app.state.sql_guard = sql_guard
     app.state.approval_store = approval_store
+    app.state.policy_store = policy_store
     app.state.policy_engine = policy_engine
     app.state.tool_registry = tool_registry
     app.state.skill_loader = skill_loader
@@ -144,10 +150,12 @@ def create_app(
             "llm_backend": type(active_llm).__name__,
             "default_engine": "langgraph",
             "mcp_servers": tool_registry.list_servers(),
+            "policy_rules_loaded": len(policy_store.list_rules(auto_reload=False)),
         }
 
     app.include_router(auth_router)
     app.include_router(approval_router)
+    app.include_router(policy_router)
     app.include_router(sandbox_router)
     app.include_router(knowledge_router)
     app.include_router(stream_router)

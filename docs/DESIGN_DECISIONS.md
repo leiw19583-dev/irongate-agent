@@ -119,3 +119,15 @@
 - **Status**: Accepted (`v1.1.0`)
 - **Context**: An in-memory `ApprovalStore` loses pending approvals and burned anti-replay records whenever the backend restarts or scales.
 - **Decision**: Persist `l3_approvals` in SQLite using wall-clock UTC `expires_at_epoch` and store only `SHA-256(token)` digests (`token_hash`). Consuming a token atomically sets `status='CONSUMED', token_hash=NULL`, guaranteeing anti-replay survival across restarts while protecting disk snapshots from token theft.
+
+---
+
+## ADR-015: Policy-as-Code YAML with Zero-`eval()` Safe Python AST Allowlist Evaluator (`v1.2.0`)
+- **Context**: Hardcoding business guardrail rules inside Python `if/else` blocks forces code changes and redeployments whenever security thresholds (e.g., DLP log export caps, RAG top-k limits, maintenance locks) evolve. Using Python `eval()` for declarative rules introduces severe remote code execution (RCE) risk.
+- **Decision**: Store declarative rules in `policies/default_policy.yaml` with `st_mtime_ns` hot reload (`PolicyStore`) and compile `when` predicates via `ast.parse(..., mode="eval")` against a strict AST node allowlist (`BoolOp`, `UnaryOp`, `Compare`, `Constant`, `Name`, `Attribute` restricted to `dict` key lookups only, `Subscript`). Any `Call`, `Lambda`, comprehension, or `_`-prefixed dunder identifier/attribute is rejected at parse time with `PolicySyntaxError`. Expose `/api/v1/policies` and non-mutating `/api/v1/policies/dry-run`.
+
+---
+
+## ADR-016: Protocol-Aware Transparent MCP Security Proxy & Discovery Hiding (`v1.2.0`)
+- **Context**: Keeping guardrails locked inside IronGate's internal agent loop prevents external MCP hosts (Claude Code, Cursor, Claude Desktop, Antigravity) from benefiting from IronGate's L1/L2/L3 enforcement.
+- **Decision**: Provide `mcp_servers/irongate_proxy.py` as a standalone `stdio` `FastMCP` security firewall proxy (`python -m mcp_servers.irongate_proxy --role <role> --zone <zone>`). Apply **Discovery Hiding** by registering only tools permitted for the configured RBAC role (e.g., `viewer` never sees `trigger_device_estop` in `list_tools()`), while routing every `call_tool()` through `PolicyEngine` (RBAC + CaMeL Taint + Policy-as-Code + SQL AST + Durable L3 HITL) and writing immutable SQLite audit entries before forwarding upstream.

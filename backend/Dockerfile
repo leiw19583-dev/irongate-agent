@@ -11,6 +11,7 @@ COPY backend/pyproject.toml ./backend/pyproject.toml
 COPY sandboxes ./sandboxes
 COPY mcp_servers ./mcp_servers
 COPY skills ./skills
+COPY policies ./policies
 COPY frontend ./frontend
 
 WORKDIR /app/backend

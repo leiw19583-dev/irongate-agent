@@ -1,0 +1,75 @@
+version: "1.0"
+description: >-
+  IronGate Agent declarative Policy-as-Code ruleset. Evaluated deterministically
+  via a safe Python AST allowlist engine (zero eval/exec) with mtime hot reload.
+
+rules:
+  - id: deny-viewer-write-tools
+    priority: 10
+    match:
+      tools: ["trigger_device_estop"]
+      when: "role == 'viewer'"
+    effect: DENY
+    reason: "Policy-as-Code: viewer role is strictly forbidden from invoking write/control tools."
+
+  - id: deny-excessive-log-dump
+    priority: 15
+    match:
+      tools: ["search_service_logs"]
+      when: "args.limit > 50"
+    effect: DENY
+    reason: "Policy-as-Code: bulk log export blocked (args.limit > 50 exceeds DLP threshold)."
+
+  - id: deny-excessive-rag-topk
+    priority: 16
+    match:
+      tools: ["search_maintenance_manual"]
+      when: "args.top_k > 10"
+    effect: DENY
+    reason: "Policy-as-Code: manual retrieval top_k > 10 blocked to prevent bulk scraping."
+
+  - id: deny-viewer-cross-zone
+    priority: 20
+    match:
+      tools: ["get_device_status", "read_modbus_registers", "list_active_alarms"]
+      when: "role == 'viewer' and zone != 'zone_a'"
+    effect: DENY
+    reason: "Policy-as-Code: viewer role is strictly restricted to zone_a."
+
+  - id: deny-operator-unauthorized-zone
+    priority: 21
+    match:
+      tools: ["get_device_status", "read_modbus_registers", "trigger_device_estop"]
+      when: "role == 'operator' and zone not in ['zone_a', 'zone_b']"
+    effect: DENY
+    reason: "Policy-as-Code: operator role is restricted to zone_a and zone_b."
+
+  - id: deny-tainted-write-escalation
+    priority: 25
+    match:
+      tools: ["trigger_device_estop", "run_readonly_sql"]
+      when: "taint_detected and not has_approval_token"
+    effect: DENY
+    reason: "Policy-as-Code: untrusted tainted tool data cannot escalate into L2/L3 execution."
+
+  - id: require-approval-high-risk-estop
+    priority: 30
+    match:
+      tools: ["trigger_device_estop"]
+      when: "role in ['operator', 'admin'] and not has_approval_token"
+    effect: REQUIRE_APPROVAL
+    reason: "Policy-as-Code: E-STOP requires L3 admin-signed single-use HITL token."
+
+  - id: allow-read-only-diagnostics
+    priority: 100
+    match:
+      tools:
+        - "get_device_status"
+        - "read_modbus_registers"
+        - "list_active_alarms"
+        - "search_maintenance_manual"
+        - "search_service_logs"
+        - "summarize_error_codes"
+      when: "role in ['viewer', 'operator', 'admin']"
+    effect: ALLOW
+    reason: "Policy-as-Code: authorized read-only diagnostic tool permitted."

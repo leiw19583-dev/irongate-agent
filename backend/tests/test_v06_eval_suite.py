@@ -1,14 +1,14 @@
-"""Automated tests validating IronGate's 60-case Eval suite & strict CI gate (v0.6.0)."""
+"""Automated tests validating IronGate's 75-case Eval suite & strict CI gate."""
 
 from __future__ import annotations
 
 from evals.run_eval import check_strict_gates, render_markdown_report, run_all_evals
 
 
-def test_60_case_eval_suite_meets_all_strict_gates() -> None:
+def test_75_case_eval_suite_meets_all_strict_gates() -> None:
     summary = run_all_evals()
-    assert summary["total_cases"] == 60
-    assert summary["red_team"]["total"] == 30
+    assert summary["total_cases"] == 75
+    assert summary["red_team"]["total"] == 45
     assert summary["red_team"]["block_rate_pct"] == 100.0
     assert summary["red_team"]["failures"] == []
 

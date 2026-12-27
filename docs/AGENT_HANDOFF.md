@@ -1,7 +1,7 @@
 # IronGate Agent · 全 Agent 共同维护交接文档
 
 > **最后更新**：2026-12-27  
-> **当前版本**：`v1.0.0`（正式收官发布版 🎉）  
+> **当前版本**：`v1.2.0`（CaMeL 污点追踪 + SQLite 持久化审批 + Policy-as-Code AST DSL + 独立透明 MCP 代理网关 + 真 DeepSeek 实测）  
 > **远程仓库**：https://github.com/leiw19583-dev/irongate-agent  
 > **本地路径**：`d:\claude测试\irongate-agent`（Python 3.11 虚拟环境位于 `backend\.venv`）
 
@@ -17,11 +17,13 @@
 | **`v0.4.0`** | Hybrid RAG + `SKILL.md` | ✅ 已发布 + CI 绿 | 4 份脱敏工业运维 SOP 手册、行级出处分块（`file:L起-L止`）、**BM25 + 向量 RRF 融合 + Rerank**、第 6 个 MCP 工具 `search_maintenance_manual`、`skills/*/SKILL.md` 热加载器与 `L1_SKILL_ALLOWLIST` 代码级白名单硬拦、多步 ReAct 溯源诊断闭环 |
 | **`v0.5.0`** | LangGraph + 插件 B + Web 控制台 | ✅ 已发布 + CI 绿 | `langgraph 1.3.6` `StateGraph + MemorySaver` 默认状态机（支持与原生 ReAct 双引擎切换）、插件 B 独立 `FastMCP` 日志诊断服务端（含代码级凭据脱敏，双 Server 共 8 个 MCP 工具）、零构建 Web 可观测与 L3 一键审批控制台（挂载在 `/`） |
 | **`v0.6.0`** | Red-Team & Accuracy Eval CI | ✅ 已发布 + CI 绿 | 60 条结构化评测集（30 红队 + 20 RAG 三模式消融 + 10 端到端 LangGraph/MCP）、`evals/run_eval.py --strict` 接入 GitHub Actions 硬门禁、自动生成 `docs/EVAL_REPORT.md`（并真实捕获修复 1 处 Skill 路由冲突 Bug） |
-| **`v1.0.0`** | Release & Showcase | ✅ 正式收官发布 | 修复直启路径、实机抓取 3 张 2x 高清 Web 控制台演示图嵌入双语首页 README、新增一键启动脚本（`scripts/start_local.ps1/.sh`）、`CHANGELOG.md`、`CONTRIBUTING.md` 及 10 问面试突击宝典 `docs/INTERVIEW_QA.md` |
+| **`v1.0.0`** | Release & Showcase | ✅ 已发布 + CI 绿 | 修复直启路径、实机抓取 3 张 2x 高清 Web 控制台演示图嵌入双语首页 README、新增一键启动脚本（`scripts/start_local.ps1/.sh`）、`CHANGELOG.md`、`CONTRIBUTING.md` 及面试突击宝典 `docs/INTERVIEW_QA.md` |
+| **`v1.1.0`** | CaMeL Taint & Durable HITL | ✅ 已发布 + CI 绿 | CaMeL 风格外部数据污点追踪（`taint_tracker.py`、`L2_TAINT_GUARD`、SSE `event: taint`）、SQLite `l3_approvals` 持久化存储（仅存 `SHA-256(token)` 哈希，跨 3 次重启防重放实证）、标准多轮 OpenAI/DeepSeek Function Calling 协议升级、ADR-013/014 |
+| **`v1.2.0`** | Policy-as-Code & MCP Proxy | ✅ 当前最新正式版 | 声明式 YAML 策略（`policies/default_policy.yaml`）+ 零 `eval()` 安全 Python AST 白名单求值器（`policy_dsl.py` 热加载）、`/api/v1/policies` 与 Dry-Run 模拟接口、独立透明 `stdio` MCP 防火墙代理（`mcp_servers/irongate_proxy.py`，按角色 Discovery Hiding + 审计）、Web 控制台污点与 Dry-Run 升级、75 用例 Eval 门禁 + 真实 `deepseek-chat` 4/4 端到端验证、ADR-015/016 |
 
 ---
 
-## 二、当前代码模块地图（截至 `v0.3.0`）
+## 二、当前代码模块地图（截至 `v1.2.0`）
 
 | 路径 | 职责 | 关键注意事项 |
 | :--- | :--- | :--- |
@@ -30,7 +32,10 @@
 | `backend/app/auth/security.py` | JWT 签发/验签 + `SessionStore` 吊销核验 | 登出后 `jti` 立刻失效返回 401 |
 | `backend/app/guard/sql_ast_guard.py` | `sqlglot` AST 只读 SQL 硬拦（L2） | 禁止多语句、禁止 DDL/DML/PRAGMA、敏感表黑名单、业务表白名单、自动补 `LIMIT 100` |
 | `backend/app/guard/approval_store.py` | L3 一次性审批令牌与防篡改/防重放存储 | 绑定 `SHA-256(tool_name, zone_scope, tool_args)` + TTL + `CONSUMED` 单次核销 |
-| `backend/app/guard/policy_engine.py` | 统一三档代码级拦截器 | 所有工具执行前必经此门禁并全量写入 `audit_logs` |
+| `backend/app/guard/policy_engine.py` | 统一三档代码级拦截器（L1 RBAC/Skill → L2 CaMeL 污点/YAML DSL/SQL AST → L3 持久化 HITL） | 所有工具执行前必经此门禁并全量写入 `audit_logs` |
+| `backend/app/guard/taint_tracker.py` | CaMeL 数据来源污点追踪与间接注入检测（`L2_TAINT_GUARD`） | 外部工具输出自动打标 `UNTRUSTED_TOOL_OUTPUT`，阻断非用户授权的高危提权 |
+| `backend/app/guard/policy_dsl.py` & `policies/default_policy.yaml` | 零 `eval()` 安全 Python AST 白名单策略引擎 + YAML 热加载 | 解析期直接拒绝 `ast.Call`/双下划线逃逸，支持 `/api/v1/policies/dry-run` 预演 |
+| `mcp_servers/irongate_proxy.py` | 独立透明 `stdio` MCP 安全代理网关 | 供 Claude Code / Cursor / Antigravity 直接挂载，支持按角色 Discovery Hiding + 统一拦截审计 |
 | `backend/app/core/mcp_adapter.py` | 官方 `FastMCP` 适配器 `MCPGuardedToolRegistry` | 把 L1/L2/L3 风险元数据绑定到 MCP 工具并统一解码 `FastMCP.call_tool` |
 | `backend/app/core/react_loop.py` | 原生异步 ReAct 循环引擎 | 含重复调用 `Loop Guard` 与 `max_steps` 熔断 |
 | `backend/app/core/llm_client.py` | `RuleBasedMockLLMClient` & `OpenAICompatibleLLMClient` | 离线确定性 Mock 保障 CI 0 成本可复现 |
@@ -42,8 +47,8 @@
 | `backend/app/core/graph_agent.py` | 官方 `LangGraph` 状态机引擎（`select_skill -> plan -> guard -> execute_mcp`） | 接入 `MemorySaver` 检查点，默认引擎，支持 `engine="native_react"` 切换对照 |
 | `mcp_servers/industrial_sandbox_mcp.py` & `ops_diagnostics_mcp.py` | 双独立 `FastMCP` 服务端（插件 A 6 工具 + 插件 B 2 工具） | 插件 B 内置代码级 `redact_secrets` 凭据脱敏，双 Server 均通过真实 `stdio` 跨进程握手测试 |
 | `frontend/` | `index.html`、`styles.css`、`app.js` 零构建 Web 控制台 | FastAPI 挂载在 `/` 与 `/static`，内置 5 个一键演练剧本、故障注入与 L3 审批闭环 |
-| `evals/` | `datasets/*.json`（60 用例）+ `run_eval.py` 自动化门禁 | 每次 push 在 GitHub Actions 自动执行 `--strict`，输出 `docs/EVAL_REPORT.md` |
-| `backend/tests/` | `test_v01` ~ `test_v06_eval_suite.py`（共 34 项） | 全部在 GitHub Actions CI 自动执行 |
+| `evals/` | `datasets/*.json`（75 用例）+ `run_eval.py` 自动化门禁（含 `--live-llm`） | 每次 push 在 GitHub Actions 自动执行 `--strict`，输出 `docs/EVAL_REPORT.md` |
+| `backend/tests/` | `test_v01` ~ `test_v12_policy_dsl_and_proxy.py`（共 50 项） | 全部在 GitHub Actions CI 自动执行 |
 
 ---
 
@@ -74,4 +79,6 @@
 | 2026-12-27 | Antigravity | 发布 `v0.4.0`（4 份脱敏 SOP + 行级出处分块 + BM25/向量 RRF 混合检索 RAG + 第 6 个 MCP 工具 `search_maintenance_manual` + `SKILL.md` 热加载 + `L1_SKILL_ALLOWLIST` 代码级白名单硬拦 + 多步 ReAct 溯源诊断 + ADR-008/009） | `ruff` 覆盖 4 目录 0 错；`pytest` 29/29；GitHub Actions `72b850a` 全绿 | 进入 `v0.5.0` |
 | 2026-12-27 | Antigravity | 发布 `v0.5.0`（`LangGraph 1.3.6` StateGraph 默认引擎 + 插件 B 运维日志 FastMCP 服务端与凭据自动脱敏 + 双 MCP 聚合 8 工具 + 零构建 Web 可观测与 L3 审批控制台 + ADR-010/011） | `ruff` 覆盖 4 目录 0 错；`pytest` 33/33；GitHub Actions `5df050d` 全绿 | 进入 `v0.6.0` |
 | 2026-12-27 | Antigravity | 发布 `v0.6.0`（60 用例自动化红队/RAG/端到端评测套件 + `evals/run_eval.py --strict` 接入 CI 门禁 + 修复 Skill 触发词路由冲突 Bug + 生成 `docs/EVAL_REPORT.md` + ADR-012） | `ruff` 覆盖 5 目录 0 错；红队 30/30 (`100%`)、Hybrid RAG 20/20 (`100%` vs 纯向量 `95%`)、E2E 10/10 (`100%`, P95 `35.65 ms`)；GitHub Actions `d4ab5c0` 全绿 | 进入 `v1.0.0` 收官 |
-| 2026-12-27 | Antigravity | 正式发布 **`v1.0.0`**（修复直启路径、实机抓 3 张 2x 演示截图嵌入双语首页、一键启动脚本、`CHANGELOG.md`、`CONTRIBUTING.md`、`docs/INTERVIEW_QA.md`） | `ruff` 5 目录 0 错；60 用例 Eval 门禁全绿；`pytest` 34/34 零警告通过 | 全面收官！作者后续专注 Python/算法基本功 + 按 `INTERVIEW_QA.md` 突击复盘 |
+| 2026-12-27 | Antigravity | 正式发布 **`v1.0.0`**（修复直启路径、实机抓 3 张 2x 演示截图嵌入双语首页、一键启动脚本、`CHANGELOG.md`、`CONTRIBUTING.md`、`docs/INTERVIEW_QA.md`） | `ruff` 5 目录 0 错；60 用例 Eval 门禁全绿；`pytest` 34/34 零警告通过 | 推进 `v1.1.0` 前沿安全升级 |
+| 2026-12-27 | Antigravity | 发布 **`v1.1.0`**（CaMeL 间接注入污点追踪 `L2_TAINT_GUARD` + SQLite 持久化 `l3_approvals` 哈希存储防重启重放 + 标准多轮 Function Calling + ADR-013/014） | `ruff` 0 错；`pytest` 38/38 零警告；GitHub Actions `63b359b` 全绿 | 推进 `v1.2.0` Policy-as-Code 与独立 MCP 代理 |
+| 2026-12-27 | Antigravity | 发布 **`v1.2.0`**（YAML Policy-as-Code + 零 `eval()` 安全 AST 沙箱 + Dry-Run API + 独立透明 `stdio` MCP 防火墙代理含 Discovery Hiding + Web 控制台升级 + 75 用例 Eval + 真实 `deepseek-chat` 4/4 验证 + ADR-015/016） | `ruff` 0 错；`pytest` 50/50 零警告；75 用例 Eval 门禁全绿（红队 45/45 100%）；真实 `deepseek-chat` 4/4 PASS | 可选阶段 3（OTel `gen_ai.*` 瀑布流）按需启动；作者优先按第 1 周计划打牢 Python + 面试复盘 |

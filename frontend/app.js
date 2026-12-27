@@ -38,9 +38,11 @@ function clearTimeline() {
     '<div class="empty-hint">轨迹已清空，准备下一次演练。</div>';
 }
 
-function loadScenario(query, zone) {
+function loadScenario(query, zone, skillName = "") {
   document.getElementById("query-input").value = query;
   document.getElementById("zone-select").value = zone;
+  const skillEl = document.getElementById("skill-select");
+  if (skillEl) skillEl.value = skillName || "";
 }
 
 async function quickLogin(username, password) {
@@ -106,9 +108,10 @@ async function runStream(overrideApprovalToken = null) {
   const query = document.getElementById("query-input").value.trim();
   const zone = document.getElementById("zone-select").value;
   const engine = document.getElementById("engine-select").value;
+  const skillName = (document.getElementById("skill-select")?.value || "").trim();
   if (!query) return;
 
-  lastQueryContext = { query, zone, engine };
+  lastQueryContext = { query, zone, engine, skillName };
   setStreamState("流式执行中...", "pill-warn");
 
   const payload = {
@@ -117,6 +120,9 @@ async function runStream(overrideApprovalToken = null) {
     session_id: "web-console-session",
     engine,
   };
+  if (skillName) {
+    payload.skill_name = skillName;
+  }
   if (overrideApprovalToken) {
     payload.approval_token = overrideApprovalToken;
   }
@@ -186,6 +192,14 @@ function handleSseEvent(evName, data) {
   } else if (evName === "approval_required") {
     addEventCard("L3 物理冻结 · 等待管理员签发 Token", data.approval_id, "pill-warn", data, "guard-freeze");
     showApprovalBanner(data);
+  } else if (evName === "taint") {
+    addEventCard(
+      `CaMeL 污点警报: 外部数据源 ${data.source_tool}`,
+      "UNTRUSTED_TAINT",
+      "pill-danger",
+      data,
+      "taint-alert"
+    );
   } else if (evName === "tool_result") {
     addEventCard(`MCP Tool Result: ${data.tool_name}`, "EXECUTED", "pill-ok", data.result, "guard-allow");
   } else if (evName === "token") {
@@ -298,4 +312,61 @@ async function refreshAudit() {
       </div>`
     )
     .join("");
+}
+
+async function loadPoliciesCount() {
+  if (!authToken) {
+    alert("请先点击右上角登录");
+    return;
+  }
+  const resp = await fetch("/api/v1/policies?reload=true", {
+    headers: { Authorization: `Bearer ${authToken}` },
+  });
+  const data = await resp.json();
+  document.getElementById("dr-output").textContent =
+    `Policy File: ${data.policy_file} (v${data.version}, ${data.rule_count} rules)\n` +
+    data.rules.map((r) => `  [p=${r.priority}] ${r.id} -> ${r.effect} (${r.when})`).join("\n");
+}
+
+async function runPolicyDryRun() {
+  if (!authToken) {
+    alert("请先点击右上角登录");
+    return;
+  }
+  let parsedArgs = {};
+  const rawArgs = document.getElementById("dr-args").value.trim();
+  if (rawArgs) {
+    try {
+      parsedArgs = JSON.parse(rawArgs);
+    } catch (err) {
+      document.getElementById("dr-output").textContent = `JSON 参数格式错误: ${err.message}`;
+      return;
+    }
+  }
+  const body = {
+    role: document.getElementById("dr-role").value,
+    zone_scope: document.getElementById("dr-zone").value,
+    tool_name: document.getElementById("dr-tool").value,
+    tool_args: parsedArgs,
+    taint_detected: document.getElementById("dr-taint").value === "true",
+  };
+  const resp = await fetch("/api/v1/policies/dry-run", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${authToken}`,
+    },
+    body: JSON.stringify(body),
+  });
+  const data = await resp.json();
+  if (!resp.ok) {
+    document.getElementById("dr-output").textContent = `Dry-Run 错误: ${data.detail}`;
+    return;
+  }
+  const eff = data.effective_decision;
+  const dsl = data.policy_dsl;
+  document.getElementById("dr-output").textContent =
+    `Effective: ${eff.decision} (${eff.tier})\n` +
+    `YAML Rule: ${dsl.matched ? `${dsl.rule_id} [${dsl.effect}]` : "NO_MATCH"}\n` +
+    `Reason: ${eff.reason}`;
 }

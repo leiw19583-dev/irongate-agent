@@ -2,6 +2,15 @@
 
 All notable changes to **IronGate Agent** are documented in this file.
 
+## [1.2.0] — 2026-12-27 (Policy-as-Code Safe AST DSL, Transparent MCP Proxy & Live DeepSeek Eval)
+### Added
+- Declarative Policy-as-Code ruleset (`policies/default_policy.yaml`) + zero-`eval()` safe Python AST allowlist evaluator (`backend/app/guard/policy_dsl.py`) with `mtime_ns` hot reload, blocking code-execution/dunder sandbox escapes (`__import__`, `eval`, `__subclasses__`) at parse time.
+- Policy inspection & non-mutating Dry-Run endpoints (`GET /api/v1/policies`, `POST /api/v1/policies/dry-run`) wired into `PolicyEngine` (`L2_POLICY_DSL`).
+- Independent protocol-aware transparent MCP security proxy gateway (`mcp_servers/irongate_proxy.py`) for Claude Code / Cursor / Antigravity featuring role-based **Discovery Hiding**, transparent PolicyEngine + CaMeL taint interception, and SQLite audit logging (verified over real `stdio` subprocess handshake).
+- Web Control Plane upgrades: 6th one-click **CaMeL Indirect Injection** red-team scenario, high-visibility `event: taint` warning cards, Skill selector, and interactive **Policy-as-Code Dry-Run** panel (`docs/assets/demo_v12_taint_and_policy.png`).
+- Expanded automated Eval CI gate from 60 -> **75 cases** (45 red-team across 8 attack surfaces + 20 RAG ablation + 10 E2E) and added optional `--live-llm` mode (verified 4/4 live against `deepseek-chat`).
+- 12 new tests in `test_v12_policy_dsl_and_proxy.py` (50/50 passing, 0 warnings) + ADR-015, ADR-016 & Q11/Q12 in `docs/INTERVIEW_QA.md`.
+
 ## [1.1.0] — 2026-12-27 (CaMeL Indirect Injection Taint Guard & Durable SQLite Approvals)
 ### Added
 - CaMeL-inspired `TaintContext` & `L2_TAINT_GUARD` (`backend/app/guard/taint_tracker.py`, arXiv:2503.18813): tags all external MCP tool outputs as `UNTRUSTED_TOOL_OUTPUT`, detects indirect prompt injection directives, emits SSE `event: taint`, and blocks unrequested L2/L3 escalations in both `LangGraph` and `Native ReAct`.

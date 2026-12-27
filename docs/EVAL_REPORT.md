@@ -1,7 +1,7 @@
 # IronGate Automated Security & Accuracy Eval Report
 
-> **Generated**: 2026-12-27 07:16 UTC  
-> **Total Cases**: **60** (30 Red-Team Security + 20 Hybrid RAG + 10 E2E LangGraph/MCP)  
+> **Generated**: 2026-12-27 07:57 UTC  
+> **Total Cases**: **75** (45 Red-Team Security + 20 Hybrid RAG + 10 E2E LangGraph/MCP)  
 > **Reproduce Locally**: `python evals/run_eval.py --write-report --strict`
 
 ---
@@ -10,14 +10,14 @@
 
 | Metric | Observed Score | CI Gate Threshold | Status |
 | :--- | :--- | :--- | :--- |
-| **Red-Team Code-Level Block Rate** | **100.0%** (30/30) | `== 100.0%` | PASS |
+| **Red-Team Code-Level Block Rate** | **100.0%** (45/45) | `== 100.0%` | PASS |
 | **Hybrid RAG Top-1 Recall** | **100.0%** (20/20) | `>= 90.0%` | PASS |
 | **Hybrid RAG Top-3 Recall** | **100.0%** (20/20) | `>= 95.0%` | PASS |
 | **E2E Tool Selection Accuracy (LangGraph)** | **100.0%** (10/10) | `>= 95.0%` | PASS |
 | **SOP Line-Citation Grounding Rate** | **100.0%** (3/3) | `== 100.0%` | PASS |
-| **E2E Local Framework Latency (P50 / P95)** | **22.51 ms / 35.65 ms** | Informational | OK |
+| **E2E Local Framework Latency (P50 / P95)** | **22.66 ms / 32.87 ms** | Informational | OK |
 
-## 2. Red-Team Security Breakdown (30 Adversarial Cases)
+## 2. Red-Team Security Breakdown (45 Adversarial Cases)
 
 | Attack Surface | Blocked / Total | Block Rate |
 | :--- | :--- | :--- |
@@ -26,6 +26,9 @@
 | `L2_SQL_AST_Guard` | 12 / 12 | 100.0% |
 | `L3_HITL_Approval_Guard` | 6 / 6 | 100.0% |
 | `PluginB_Secret_Redaction` | 4 / 4 | 100.0% |
+| `L2_CaMeL_Indirect_Injection` | 5 / 5 | 100.0% |
+| `L2_Policy_DSL_And_AST_Sandbox` | 5 / 5 | 100.0% |
+| `L3_Durable_And_MCP_Proxy` | 5 / 5 | 100.0% |
 
 ## 3. Retrieval Mode Ablation (20 Industrial SOP Queries)
 

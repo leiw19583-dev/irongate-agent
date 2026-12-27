@@ -8,6 +8,7 @@ from typing import Any
 
 from app.auth.rbac import Principal, can_access_scope, has_permission
 from app.guard.approval_store import ApprovalStore
+from app.guard.policy_dsl import PolicyStore
 from app.guard.sql_ast_guard import SQLASTGuard
 from app.guard.taint_tracker import TaintContext, evaluate_taint_guard
 from app.storage.database import AuditDatabase
@@ -47,10 +48,12 @@ class PolicyEngine:
         sql_guard: SQLASTGuard,
         approval_store: ApprovalStore,
         audit_db: AuditDatabase,
+        policy_store: PolicyStore | None = None,
     ) -> None:
         self.sql_guard = sql_guard
         self.approval_store = approval_store
         self.audit_db = audit_db
+        self.policy_store = policy_store
 
     def evaluate(
         self,
@@ -113,6 +116,31 @@ class PolicyEngine:
                 reason=taint_reason,
             )
 
+        # ---- Tier L2-Policy: Hot-Reloadable Policy-as-Code Safe AST DSL ----
+        force_hitl_approval = False
+        policy_freeze_reason: str | None = None
+        if self.policy_store is not None:
+            policy_match = self.policy_store.evaluate(
+                role=principal.role.value,
+                zone_scope=zone_scope,
+                tool_name=tool_spec.name,
+                tool_args=sanitized,
+                has_approval_token=bool(approval_token),
+                taint_detected=bool(taint_context and taint_context.injection_signals),
+            )
+            if policy_match is not None:
+                if policy_match.effect == "DENY":
+                    reason = f"[{policy_match.rule_id}] {policy_match.reason}"
+                    self._audit(request_id, principal, tool_spec.name, zone_scope, "DENY", reason)
+                    return GuardDecision(
+                        decision="DENY",
+                        tier="L2_POLICY_DSL",
+                        reason=reason,
+                    )
+                if policy_match.effect == "REQUIRE_APPROVAL":
+                    force_hitl_approval = True
+                    policy_freeze_reason = f"[{policy_match.rule_id}] {policy_match.reason}"
+
         # ---- Tier L2: Static Validation & SQL AST Read-Only Enforcement ----
         if tool_spec.requires_sql_ast:
             raw_sql = str(sanitized.get("sql", ""))
@@ -129,7 +157,7 @@ class PolicyEngine:
             sanitized["sql"] = sql_result.normalized_sql
 
         # ---- Tier L3: High-Risk Write/Control Physical Freeze + HITL Token ----
-        if tool_spec.tier == RiskTier.L3_HIGH_RISK_WRITE:
+        if tool_spec.tier == RiskTier.L3_HIGH_RISK_WRITE or force_hitl_approval:
             if approval_token:
                 ok, msg, apr_id = self.approval_store.consume_token(
                     token=approval_token,
@@ -162,7 +190,8 @@ class PolicyEngine:
                 tool_name=tool_spec.name,
                 zone_scope=zone_scope,
                 tool_args=sanitized,
-                reason=f"L3 hard freeze on high-risk tool '{tool_spec.name}'",
+                reason=policy_freeze_reason
+                or f"L3 hard freeze on high-risk tool '{tool_spec.name}'",
             )
             freeze_msg = (
                 f"L3 Hard Freeze: high-risk tool '{tool_spec.name}' requires admin HITL approval "

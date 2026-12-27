@@ -35,5 +35,5 @@ jobs:
       - name: Run pytest suite
         run: pytest -v
 
-      - name: Run 60-case Red-Team & Accuracy Eval Gate
+      - name: Run 75-case Red-Team & Accuracy Eval Gate
         run: python ../evals/run_eval.py --strict
