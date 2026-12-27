@@ -60,7 +60,7 @@ def create_app(
     app = FastAPI(
         title=cfg.app_name,
         version=cfg.app_version,
-        description="Code-Level Guardrailed AI Agent Platform (v0.5.0 LangGraph & Console)",
+        description="Code-Level Guardrailed AI Agent Platform (v0.6.0 Eval CI Gate)",
     )
 
     repo_root = Path(__file__).resolve().parents[2]

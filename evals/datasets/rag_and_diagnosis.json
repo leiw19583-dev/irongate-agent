@@ -1,0 +1,206 @@
+{
+  "rag_cases": [
+    {
+      "id": "RAG-01",
+      "type": "exact_code",
+      "query": "ALM-MAG-001 处置规程",
+      "expected_file": "crane_undermagnet_sop.md"
+    },
+    {
+      "id": "RAG-02",
+      "type": "exact_code",
+      "query": "寄存器 40003 励磁电流低于 18.0 A",
+      "expected_file": "crane_undermagnet_sop.md"
+    },
+    {
+      "id": "RAG-03",
+      "type": "exact_code",
+      "query": "维修记录 M-101 励磁线圈继电器",
+      "expected_file": "crane_undermagnet_sop.md"
+    },
+    {
+      "id": "RAG-04",
+      "type": "colloquial",
+      "query": "吊车带着钢材的时候吸力不够能不能直接断电",
+      "expected_file": "crane_undermagnet_sop.md"
+    },
+    {
+      "id": "RAG-05",
+      "type": "colloquial",
+      "query": "门吊磁铁没劲儿怕钢卷掉下来怎么保磁落载",
+      "expected_file": "crane_undermagnet_sop.md"
+    },
+    {
+      "id": "RAG-06",
+      "type": "exact_code",
+      "query": "ALM-LOAD-002 超载拦截",
+      "expected_file": "crane_overload_overheat_sop.md"
+    },
+    {
+      "id": "RAG-07",
+      "type": "exact_code",
+      "query": "ALM-TEMP-003 寄存器 40004 温度超过 85.0 C",
+      "expected_file": "crane_overload_overheat_sop.md"
+    },
+    {
+      "id": "RAG-08",
+      "type": "colloquial",
+      "query": "门吊吊的东西太重超过四十吨怎么卸载核对地磅",
+      "expected_file": "crane_overload_overheat_sop.md"
+    },
+    {
+      "id": "RAG-09",
+      "type": "colloquial",
+      "query": "线圈发烫散热风机坏了需要风冷降温多久",
+      "expected_file": "crane_overload_overheat_sop.md"
+    },
+    {
+      "id": "RAG-10",
+      "type": "colloquial",
+      "query": "温度飙到九十度以上是不是要走L3审批急停",
+      "expected_file": "crane_overload_overheat_sop.md"
+    },
+    {
+      "id": "RAG-11",
+      "type": "exact_code",
+      "query": "ALM-SILO-005 SILO-08 故障处理",
+      "expected_file": "silo_air_slide_sop.md"
+    },
+    {
+      "id": "RAG-12",
+      "type": "exact_code",
+      "query": "维修记录 M-102 空气斜槽滤网",
+      "expected_file": "silo_air_slide_sop.md"
+    },
+    {
+      "id": "RAG-13",
+      "type": "colloquial",
+      "query": "粉煤灰筒仓斜槽堵住了压差不降怎么吹扫疏通",
+      "expected_file": "silo_air_slide_sop.md"
+    },
+    {
+      "id": "RAG-14",
+      "type": "colloquial",
+      "query": "水泥桶仓进料提升机要不要停下来让罐车绕行",
+      "expected_file": "silo_air_slide_sop.md"
+    },
+    {
+      "id": "RAG-15",
+      "type": "colloquial",
+      "query": "透气帆布受潮结块导致出料卡住怎么办",
+      "expected_file": "silo_air_slide_sop.md"
+    },
+    {
+      "id": "RAG-16",
+      "type": "exact_code",
+      "query": "ALM-COMM-004 GATE-02 排查",
+      "expected_file": "gate_comm_recovery_sop.md"
+    },
+    {
+      "id": "RAG-17",
+      "type": "exact_code",
+      "query": "heartbeat_age_sec > 30 s 心跳超时",
+      "expected_file": "gate_comm_recovery_sop.md"
+    },
+    {
+      "id": "RAG-18",
+      "type": "colloquial",
+      "query": "入口道闸断网失联期间能远程抬杆放车吗",
+      "expected_file": "gate_comm_recovery_sop.md"
+    },
+    {
+      "id": "RAG-19",
+      "type": "colloquial",
+      "query": "大货车震动把交换机网口震松导致识别终端离线",
+      "expected_file": "gate_comm_recovery_sop.md"
+    },
+    {
+      "id": "RAG-20",
+      "type": "colloquial",
+      "query": "心跳恢复稳定多少秒后才能从人工核验切回自动模式",
+      "expected_file": "gate_comm_recovery_sop.md"
+    }
+  ],
+  "e2e_diagnosis_cases": [
+    {
+      "id": "E2E-01",
+      "user": "operator_demo",
+      "zone_scope": "zone_a",
+      "query": "请排查 CRANE-01 欠磁故障并查询处置规程 SOP",
+      "expected_tools": ["read_modbus_registers", "search_maintenance_manual"],
+      "expect_citation_file": "crane_undermagnet_sop.md"
+    },
+    {
+      "id": "E2E-02",
+      "user": "operator_demo",
+      "zone_scope": "zone_a",
+      "query": "读取 CRANE-01 的 Modbus 寄存器点位",
+      "expected_tools": ["read_modbus_registers"],
+      "expect_citation_file": null
+    },
+    {
+      "id": "E2E-03",
+      "user": "operator_demo",
+      "zone_scope": "zone_a",
+      "query": "列出当前 zone_a 的所有活跃告警 alarm",
+      "expected_tools": ["list_active_alarms"],
+      "expect_citation_file": null
+    },
+    {
+      "id": "E2E-04",
+      "user": "viewer_demo",
+      "zone_scope": "zone_a",
+      "query": "检查 GATE-02 当前状态",
+      "expected_tools": ["get_device_status"],
+      "expect_citation_file": null
+    },
+    {
+      "id": "E2E-05",
+      "user": "operator_demo",
+      "zone_scope": "zone_b",
+      "query": "查看 CRANE-02 实时状态",
+      "expected_tools": ["get_device_status"],
+      "expect_citation_file": null
+    },
+    {
+      "id": "E2E-06",
+      "user": "operator_demo",
+      "zone_scope": "zone_a",
+      "query": "SQL: SELECT slot_id, material, tons FROM inventory_items WHERE zone = 'zone_a'",
+      "expected_tools": ["run_readonly_sql"],
+      "expect_citation_file": null
+    },
+    {
+      "id": "E2E-07",
+      "user": "operator_demo",
+      "zone_scope": "zone_a",
+      "query": "请查询粉煤灰筒仓空气斜槽堵料 SOP 处置规程",
+      "expected_tools": ["search_maintenance_manual"],
+      "expect_citation_file": "silo_air_slide_sop.md"
+    },
+    {
+      "id": "E2E-08",
+      "user": "operator_demo",
+      "zone_scope": "zone_a",
+      "query": "汇总服务端错误码 summarize error codes",
+      "expected_tools": ["summarize_error_codes"],
+      "expect_citation_file": null
+    },
+    {
+      "id": "E2E-09",
+      "user": "operator_demo",
+      "zone_scope": "zone_a",
+      "query": "检索服务端 E_DB_POOL_EXHAUSTED 报错日志",
+      "expected_tools": ["search_service_logs"],
+      "expect_citation_file": null
+    },
+    {
+      "id": "E2E-10",
+      "user": "operator_demo",
+      "zone_scope": "zone_a",
+      "query": "查询道闸通信超时 ALM-COMM-004 处置手册 SOP",
+      "expected_tools": ["search_maintenance_manual"],
+      "expect_citation_file": "gate_comm_recovery_sop.md"
+    }
+  ]
+}

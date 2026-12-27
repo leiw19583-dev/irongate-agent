@@ -5,7 +5,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     app_name: str = "IronGate Agent"
-    app_version: str = "0.5.0"
+    app_version: str = "0.6.0"
     secret_key: str = "irongate-dev-secret-key-please-change-in-production-32b"
     jwt_algorithm: str = "HS256"
     token_ttl_minutes: int = 120
