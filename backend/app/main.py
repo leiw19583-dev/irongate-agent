@@ -2,36 +2,46 @@
 
 from __future__ import annotations
 
+import sys
 import uuid
 from pathlib import Path
 from typing import Callable
 
-from fastapi import FastAPI, Request, Response
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
+# Ensure repository root is importable when uvicorn is launched directly from backend/
+_REPO_ROOT_STR = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT_STR not in sys.path:
+    sys.path.insert(0, _REPO_ROOT_STR)
 
-from app.api.routes_approval import router as approval_router
-from app.api.routes_auth import router as auth_router
-from app.api.routes_knowledge import router as knowledge_router
-from app.api.routes_sandbox import router as sandbox_router
-from app.api.routes_stream import router as stream_router
-from app.auth.rbac import build_demo_users
-from app.config import Settings
-from app.core.graph_agent import LangGraphAgentEngine
-from app.core.llm_client import (
+from fastapi import FastAPI, Request, Response  # noqa: E402
+from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from fastapi.responses import FileResponse  # noqa: E402
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+
+from app.api.routes_approval import router as approval_router  # noqa: E402
+from app.api.routes_auth import router as auth_router  # noqa: E402
+from app.api.routes_knowledge import router as knowledge_router  # noqa: E402
+from app.api.routes_sandbox import router as sandbox_router  # noqa: E402
+from app.api.routes_stream import router as stream_router  # noqa: E402
+from app.auth.rbac import build_demo_users  # noqa: E402
+from app.config import Settings  # noqa: E402
+from app.core.graph_agent import LangGraphAgentEngine  # noqa: E402
+from app.core.llm_client import (  # noqa: E402
     BaseLLMClient,
     OpenAICompatibleLLMClient,
     RuleBasedMockLLMClient,
 )
-from app.core.mcp_adapter import MCPGuardedToolRegistry
-from app.core.react_loop import ReActAgentEngine
-from app.core.skill_loader import SkillLoader
-from app.guard.approval_store import ApprovalStore
-from app.guard.policy_engine import PolicyEngine
-from app.guard.sql_ast_guard import SQLASTGuard
-from app.storage.database import AuditDatabase
-from app.storage.session_store import InMemorySessionStore, RedisSessionStore, SessionStore
+from app.core.mcp_adapter import MCPGuardedToolRegistry  # noqa: E402
+from app.core.react_loop import ReActAgentEngine  # noqa: E402
+from app.core.skill_loader import SkillLoader  # noqa: E402
+from app.guard.approval_store import ApprovalStore  # noqa: E402
+from app.guard.policy_engine import PolicyEngine  # noqa: E402
+from app.guard.sql_ast_guard import SQLASTGuard  # noqa: E402
+from app.storage.database import AuditDatabase  # noqa: E402
+from app.storage.session_store import (  # noqa: E402
+    InMemorySessionStore,
+    RedisSessionStore,
+    SessionStore,
+)
 
 
 def _build_session_store(settings: Settings) -> SessionStore:
@@ -60,7 +70,7 @@ def create_app(
     app = FastAPI(
         title=cfg.app_name,
         version=cfg.app_version,
-        description="Code-Level Guardrailed AI Agent Platform (v0.6.0 Eval CI Gate)",
+        description="Code-Level Guardrailed AI Agent Platform (v1.0.0 Production Showcase)",
     )
 
     repo_root = Path(__file__).resolve().parents[2]
