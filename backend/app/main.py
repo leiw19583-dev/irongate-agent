@@ -8,10 +8,21 @@ from typing import Callable
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.routes_approval import router as approval_router
 from app.api.routes_auth import router as auth_router
 from app.api.routes_stream import router as stream_router
 from app.auth.rbac import build_demo_users
 from app.config import Settings
+from app.core.llm_client import (
+    BaseLLMClient,
+    OpenAICompatibleLLMClient,
+    RuleBasedMockLLMClient,
+)
+from app.core.react_loop import ReActAgentEngine
+from app.core.tools_demo import SandboxToolRegistry
+from app.guard.approval_store import ApprovalStore
+from app.guard.policy_engine import PolicyEngine
+from app.guard.sql_ast_guard import SQLASTGuard
 from app.storage.database import AuditDatabase
 from app.storage.session_store import InMemorySessionStore, RedisSessionStore, SessionStore
 
@@ -22,21 +33,58 @@ def _build_session_store(settings: Settings) -> SessionStore:
     return InMemorySessionStore()
 
 
+def _build_llm_client(settings: Settings) -> BaseLLMClient:
+    if settings.llm_api_key.strip():
+        return OpenAICompatibleLLMClient(
+            api_key=settings.llm_api_key.strip(),
+            base_url=settings.llm_base_url,
+            model=settings.llm_model,
+        )
+    return RuleBasedMockLLMClient()
+
+
 def create_app(
     settings: Settings | None = None,
     session_store: SessionStore | None = None,
+    llm_client: BaseLLMClient | None = None,
 ) -> FastAPI:
     cfg = settings or Settings()
     app = FastAPI(
         title=cfg.app_name,
         version=cfg.app_version,
-        description="Code-Level Guardrailed AI Agent Platform (v0.1.0 Foundation)",
+        description="Code-Level Guardrailed AI Agent Platform (v0.2.0 Guard & Native ReAct)",
+    )
+
+    audit_db = AuditDatabase(cfg.database_path)
+    active_session_store = session_store or _build_session_store(cfg)
+    sql_guard = SQLASTGuard()
+    approval_store = ApprovalStore(
+        secret_key=cfg.secret_key,
+        default_ttl_seconds=cfg.approval_ttl_seconds,
+    )
+    policy_engine = PolicyEngine(
+        sql_guard=sql_guard,
+        approval_store=approval_store,
+        audit_db=audit_db,
+    )
+    tool_registry = SandboxToolRegistry()
+    active_llm = llm_client or _build_llm_client(cfg)
+    agent_engine = ReActAgentEngine(
+        llm_client=active_llm,
+        tool_registry=tool_registry,
+        policy_engine=policy_engine,
+        max_steps=cfg.agent_max_steps,
     )
 
     app.state.settings = cfg
     app.state.demo_users = build_demo_users()
-    app.state.audit_db = AuditDatabase(cfg.database_path)
-    app.state.session_store = session_store or _build_session_store(cfg)
+    app.state.audit_db = audit_db
+    app.state.session_store = active_session_store
+    app.state.sql_guard = sql_guard
+    app.state.approval_store = approval_store
+    app.state.policy_engine = policy_engine
+    app.state.tool_registry = tool_registry
+    app.state.agent_engine = agent_engine
 
     app.add_middleware(
         CORSMiddleware,
@@ -61,9 +109,11 @@ def create_app(
             "service": cfg.app_name,
             "version": cfg.app_version,
             "session_backend": type(app.state.session_store).__name__,
+            "llm_backend": type(active_llm).__name__,
         }
 
     app.include_router(auth_router)
+    app.include_router(approval_router)
     app.include_router(stream_router)
     return app
 

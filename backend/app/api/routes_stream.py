@@ -1,8 +1,7 @@
-"""RBAC-protected SSE streaming endpoint for the v0.1.0 Agent diagnostic skeleton."""
+"""RBAC-protected SSE streaming endpoint backed by ReActAgentEngine & PolicyEngine."""
 
 from __future__ import annotations
 
-import asyncio
 import json
 from typing import AsyncIterator
 
@@ -12,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from app.auth.rbac import Principal, can_access_scope
 from app.auth.security import get_current_principal
+from app.core.react_loop import ReActAgentEngine
 from app.storage.database import AuditDatabase
 
 router = APIRouter(prefix="/api/v1/agent", tags=["agent-stream"])
@@ -21,6 +21,7 @@ class AgentStreamRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=2000)
     zone_scope: str = Field(default="zone_a", min_length=1, max_length=64)
     session_id: str = Field(default="default-session", min_length=1, max_length=64)
+    approval_token: str | None = Field(default=None, max_length=256)
 
 
 def _format_sse(event: str, data: dict[str, object]) -> str:
@@ -36,9 +37,10 @@ async def stream_agent(
     principal: Principal = Depends(get_current_principal),
 ) -> StreamingResponse:
     audit_db: AuditDatabase = request.app.state.audit_db
+    agent_engine: ReActAgentEngine = request.app.state.agent_engine
     request_id: str = request.state.request_id
 
-    # L1 Code-Level Guard: enforce zone scope BEFORE entering any agent loop
+    # L1 Code-Level Entry Guard: enforce zone scope BEFORE entering ReAct loop
     if not can_access_scope(principal, body.zone_scope):
         audit_db.record(
             request_id=request_id,
@@ -79,38 +81,16 @@ async def stream_agent(
                 "request_id": request_id,
             },
         )
-        await asyncio.sleep(0.01)
 
-        yield _format_sse(
-            "step",
-            {
-                "stage": "plan",
-                "session_id": body.session_id,
-                "message": (
-                    "v0.1.0 skeleton received verified request; "
-                    "ready for v0.2.0 ReAct loop."
-                ),
-            },
-        )
-        await asyncio.sleep(0.01)
-
-        reply_chunks = [
-            f"[IronGate v0.1.0] Verified principal={principal.username} ",
-            f"(role={principal.role.value}, scope={body.zone_scope}). ",
-            f"Received query: {body.query}",
-        ]
-        for chunk in reply_chunks:
-            yield _format_sse("token", {"delta": chunk})
-            await asyncio.sleep(0.01)
-
-        yield _format_sse(
-            "done",
-            {
-                "request_id": request_id,
-                "session_id": body.session_id,
-                "status": "completed",
-            },
-        )
+        async for event_name, payload in agent_engine.run_stream(
+            request_id=request_id,
+            session_id=body.session_id,
+            principal=principal,
+            query=body.query,
+            zone_scope=body.zone_scope,
+            approval_token=body.approval_token,
+        ):
+            yield _format_sse(event_name, payload)
 
     return StreamingResponse(
         event_generator(),
