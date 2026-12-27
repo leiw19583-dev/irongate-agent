@@ -21,8 +21,8 @@ triggers:
   - 手册
   - 急停
   - 停机
-  - 排查
-  - 诊断
+  - 设备排查
+  - 故障诊断
 allowed_tools:
   - get_device_status
   - read_modbus_registers

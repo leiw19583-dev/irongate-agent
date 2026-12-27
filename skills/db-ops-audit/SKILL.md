@@ -8,7 +8,10 @@ triggers:
   - log
   - error
   - e_db
+  - e_auth
+  - e_redis
   - e_modbus
+  - 服务端
   - 库存
   - 台账
   - 查表
