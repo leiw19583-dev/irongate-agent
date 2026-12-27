@@ -1,0 +1,26 @@
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - redis
+    environment:
+      IRONGATE_APP_NAME: "IronGate Agent"
+      IRONGATE_SECRET_KEY: "irongate-docker-dev-secret-change-in-production-32b"
+      IRONGATE_DATABASE_PATH: "/app/runtime/irongate.sqlite3"
+      IRONGATE_REDIS_URL: "redis://redis:6379/0"
+    ports:
+      - "8000:8000"
+    volumes:
+      - irongate_runtime:/app/runtime
+
+volumes:
+  irongate_runtime:
