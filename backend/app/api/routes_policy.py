@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from app.auth.rbac import (
+    ROLE_DEFAULT_SCOPES,
     ROLE_PERMISSIONS,
     Principal,
     Role,
@@ -22,12 +23,6 @@ from app.guard.sql_ast_guard import SQLASTGuard
 from app.storage.database import AuditDatabase
 
 router = APIRouter(prefix="/api/v1/policies", tags=["policy-as-code"])
-
-_ROLE_DEFAULT_SCOPES: dict[Role, list[str]] = {
-    Role.VIEWER: ["zone_a"],
-    Role.OPERATOR: ["zone_a", "zone_b"],
-    Role.ADMIN: ["*"],
-}
 
 
 class PolicyDryRunRequest(BaseModel):
@@ -54,6 +49,7 @@ def list_policies(
         "version": policy_store.version,
         "description": policy_store.description,
         "reloaded": reloaded,
+        "reload_error": policy_store.last_error,
         "mtime_ns": policy_store.mtime_ns,
         "rule_count": len(rules),
         "rules": [r.to_public_dict() for r in rules],
@@ -83,7 +79,7 @@ def dry_run_policy(
     sim_principal = Principal(
         username=f"dryrun_{body.role}",
         role=sim_role,
-        allowed_scopes=list(_ROLE_DEFAULT_SCOPES[sim_role]),
+        allowed_scopes=list(ROLE_DEFAULT_SCOPES[sim_role]),
         permissions=sorted(ROLE_PERMISSIONS[sim_role]),
         jti="dry-run",
     )

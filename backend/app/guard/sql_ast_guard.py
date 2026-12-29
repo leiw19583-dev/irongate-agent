@@ -147,7 +147,10 @@ class SQLASTGuard:
 
         # Rule 5: Enforce bounded result set to prevent full-table dumps
         normalized = root.copy()
-        if isinstance(normalized, exp.Select) and normalized.args.get("limit") is None:
+        if (
+            isinstance(normalized, (exp.Select, exp.Union))
+            and normalized.args.get("limit") is None
+        ):
             normalized = normalized.limit(self.max_limit)
 
         return SQLGuardResult(

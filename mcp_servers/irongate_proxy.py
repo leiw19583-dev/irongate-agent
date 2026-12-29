@@ -33,7 +33,13 @@ for _p in (str(_REPO_ROOT), str(_BACKEND_ROOT)):
 
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 
-from app.auth.rbac import ROLE_PERMISSIONS, Principal, Role, has_permission  # noqa: E402
+from app.auth.rbac import (  # noqa: E402
+    ROLE_DEFAULT_SCOPES,
+    ROLE_PERMISSIONS,
+    Principal,
+    Role,
+    has_permission,
+)
 from app.config import Settings  # noqa: E402
 from app.core.mcp_adapter import MCPGuardedToolRegistry  # noqa: E402
 from app.guard.approval_store import ApprovalStore  # noqa: E402
@@ -43,16 +49,10 @@ from app.guard.sql_ast_guard import SQLASTGuard  # noqa: E402
 from app.guard.taint_tracker import TaintContext, scan_tool_output_for_taint  # noqa: E402
 from app.storage.database import AuditDatabase  # noqa: E402
 
-_ROLE_DEFAULT_SCOPES: dict[Role, list[str]] = {
-    Role.VIEWER: ["zone_a"],
-    Role.OPERATOR: ["zone_a", "zone_b"],
-    Role.ADMIN: ["*"],
-}
-
 
 def _build_proxy_principal(role_name: str, zone_scope: str) -> Principal:
     role = Role(role_name)
-    scopes = list(_ROLE_DEFAULT_SCOPES[role])
+    scopes = list(ROLE_DEFAULT_SCOPES[role])
     if role != Role.ADMIN and zone_scope not in scopes and zone_scope != "*":
         # Honor narrower scope if specified, never widen viewer beyond zone_a
         scopes = [zone_scope] if role == Role.OPERATOR else ["zone_a"]

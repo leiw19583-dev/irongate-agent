@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from app.storage.sqlite_utils import connect_sqlite
+
 
 class AuditDatabase:
     """Thread-safe SQLite store for authentication and RBAC guard audit records."""
@@ -20,8 +22,7 @@ class AuditDatabase:
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
+        conn = connect_sqlite(self.db_path)
         try:
             yield conn
             conn.commit()

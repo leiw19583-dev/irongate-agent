@@ -14,6 +14,8 @@ from __future__ import annotations
 import json
 import secrets
 import sqlite3
+import sys
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -21,10 +23,24 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from app.storage.sqlite_utils import connect_sqlite
+
 try:
     from opentelemetry import trace as otel_trace
 except ImportError:  # pragma: no cover - fallback when opentelemetry-api is absent
     otel_trace = None
+
+_OTEL_TRACER: Any | None = None
+
+
+def _get_otel_tracer() -> Any | None:
+    """Lazily resolve and cache the global OpenTelemetry tracer."""
+    global _OTEL_TRACER
+    if otel_trace is None:
+        return None
+    if _OTEL_TRACER is None:
+        _OTEL_TRACER = otel_trace.get_tracer("irongate.agent", "2.0.0")
+    return _OTEL_TRACER
 
 
 def _new_trace_id() -> str:
@@ -153,22 +169,25 @@ class TraceSession:
         self.guard_blocked = False
         self.taint_detected = False
         self._finalized = False
+        self._finalized_summary: dict[str, Any] | None = None
+        self._lock = threading.Lock()
 
     def record_event(self, event_name: str, payload: dict[str, Any]) -> None:
         elapsed_ms = round((time.perf_counter() - self._root_perf_start) * 1000.0, 3)
-        self._replay_events.append(
-            {
-                "offset_ms": elapsed_ms,
-                "event": event_name,
-                "data": payload,
-            }
-        )
-        if event_name == "taint":
-            self.taint_detected = True
-        elif event_name == "guard" and payload.get("decision") in {"DENY", "REQUIRE_APPROVAL"}:
-            self.guard_blocked = True
-        elif event_name == "done" and payload.get("status"):
-            self.status = str(payload["status"])
+        with self._lock:
+            self._replay_events.append(
+                {
+                    "offset_ms": elapsed_ms,
+                    "event": event_name,
+                    "data": payload,
+                }
+            )
+            if event_name == "taint":
+                self.taint_detected = True
+            elif event_name == "guard" and payload.get("decision") in {"DENY", "REQUIRE_APPROVAL"}:
+                self.guard_blocked = True
+            elif event_name == "done" and payload.get("status"):
+                self.status = str(payload["status"])
 
     @contextmanager
     def span(
@@ -189,111 +208,131 @@ class TraceSession:
         offset_ms = round((perf_start - self._root_perf_start) * 1000.0, 3)
 
         otel_cm = None
-        if otel_trace is not None:
-            tracer = otel_trace.get_tracer("irongate.agent", "2.0.0")
-            otel_cm = tracer.start_as_current_span(name)
-            otel_span = otel_cm.__enter__()
-        else:
-            otel_span = None
+        otel_span = None
+        tracer = _get_otel_tracer()
+        if tracer is not None:
+            try:
+                otel_cm = tracer.start_as_current_span(name)
+                otel_span = otel_cm.__enter__()
+            except Exception:  # pragma: no cover - exporter/API failures must never break runs
+                otel_cm = None
+                otel_span = None
 
+        exc_info: tuple[Any, Any, Any] = (None, None, None)
         try:
             yield handle
         except Exception as exc:
+            exc_info = sys.exc_info()
             handle.set_error(str(exc))
             raise
         finally:
             duration_ms = max(0.01, round((time.perf_counter() - perf_start) * 1000.0, 3))
             end_ns = max(start_ns + 10_000, time.time_ns())
-            if otel_span is not None:
-                for k, v in handle.attributes.items():
-                    if isinstance(v, (str, bool, int, float)):
-                        otel_span.set_attribute(k, v)
-                otel_cm.__exit__(None, None, None)
+            if otel_span is not None and otel_cm is not None:
+                try:
+                    for k, v in handle.attributes.items():
+                        if isinstance(v, (str, bool, int, float)):
+                            otel_span.set_attribute(k, v)
+                    otel_cm.__exit__(*exc_info)
+                except Exception:  # pragma: no cover - never lose the persisted span
+                    pass
 
-            if handle.attributes.get("irongate.guard.decision") in {"DENY", "REQUIRE_APPROVAL"}:
-                self.guard_blocked = True
-            if handle.attributes.get("irongate.taint.detected"):
-                self.taint_detected = True
+            with self._lock:
+                if handle.attributes.get("irongate.guard.decision") in {
+                    "DENY",
+                    "REQUIRE_APPROVAL",
+                }:
+                    self.guard_blocked = True
+                if handle.attributes.get("irongate.taint.detected"):
+                    self.taint_detected = True
 
-            self._spans.append(
-                SpanRecord(
-                    span_id=span_id,
-                    trace_id=self.trace_id,
-                    parent_span_id=resolved_parent,
-                    name=name,
-                    kind=kind,
-                    status_code=handle.status_code,
-                    start_time_unix_nano=start_ns,
-                    end_time_unix_nano=end_ns,
-                    offset_ms=offset_ms,
-                    duration_ms=duration_ms,
-                    attributes=handle.attributes,
+                self._spans.append(
+                    SpanRecord(
+                        span_id=span_id,
+                        trace_id=self.trace_id,
+                        parent_span_id=resolved_parent,
+                        name=name,
+                        kind=kind,
+                        status_code=handle.status_code,
+                        start_time_unix_nano=start_ns,
+                        end_time_unix_nano=end_ns,
+                        offset_ms=offset_ms,
+                        duration_ms=duration_ms,
+                        attributes=handle.attributes,
+                    )
                 )
-            )
 
     def finalize(self, *, status: str | None = None) -> dict[str, Any]:
-        if self._finalized:
-            return {"trace_id": self.trace_id, "status": self.status}
-        self._finalized = True
-        if status:
-            self.status = status
-        elif self.status == "running":
-            self.status = "completed"
+        with self._lock:
+            if self._finalized:
+                if self._finalized_summary is not None:
+                    return dict(self._finalized_summary)
+                return {"trace_id": self.trace_id, "status": self.status}
+            self._finalized = True
+            if status:
+                self.status = status
+            elif self.status == "running":
+                self.status = "completed"
 
-        total_ms = max(0.05, round((time.perf_counter() - self._root_perf_start) * 1000.0, 3))
-        end_ns = max(self._root_start_ns + 50_000, time.time_ns())
-        root_status = "ERROR" if self.status in {"denied", "loop_breaker_halted"} else "OK"
+            total_ms = max(0.05, round((time.perf_counter() - self._root_perf_start) * 1000.0, 3))
+            end_ns = max(self._root_start_ns + 50_000, time.time_ns())
+            root_status = "ERROR" if self.status in {
+                "denied",
+                "loop_breaker_halted",
+                "error",
+            } else "OK"
 
-        root_span = SpanRecord(
-            span_id=self.root_span_id,
-            trace_id=self.trace_id,
-            parent_span_id=None,
-            name="invoke_agent",
-            kind="SERVER",
-            status_code=root_status,
-            start_time_unix_nano=self._root_start_ns,
-            end_time_unix_nano=end_ns,
-            offset_ms=0.0,
-            duration_ms=total_ms,
-            attributes={
-                "gen_ai.operation.name": "invoke_agent",
-                "gen_ai.agent.name": "irongate-agent",
-                "gen_ai.system": "irongate",
-                "gen_ai.request.model": self.model_name,
-                "gen_ai.conversation.id": self.session_id,
-                "irongate.engine": self.engine,
-                "irongate.request_id": self.request_id,
-                "irongate.zone_scope": self.zone_scope,
-                "irongate.user.role": self.role,
-                "irongate.run.status": self.status,
-                "irongate.guard.blocked": self.guard_blocked,
-                "irongate.taint.detected": self.taint_detected,
-            },
-        )
-        all_spans = [root_span, *self._spans]
-        self.store.save_trace(
-            trace_id=self.trace_id,
-            request_id=self.request_id,
-            session_id=self.session_id,
-            username=self.username,
-            role=self.role,
-            zone_scope=self.zone_scope,
-            engine=self.engine,
-            query=self.query,
-            status=self.status,
-            guard_blocked=self.guard_blocked,
-            taint_detected=self.taint_detected,
-            started_at=self.started_at,
-            duration_ms=total_ms,
-            spans=all_spans,
-            replay_events=self._replay_events,
-        )
-        return {
-            "trace_id": self.trace_id,
-            "status": self.status,
-            "duration_ms": total_ms,
-            "span_count": len(all_spans),
-        }
+            root_span = SpanRecord(
+                span_id=self.root_span_id,
+                trace_id=self.trace_id,
+                parent_span_id=None,
+                name="invoke_agent",
+                kind="SERVER",
+                status_code=root_status,
+                start_time_unix_nano=self._root_start_ns,
+                end_time_unix_nano=end_ns,
+                offset_ms=0.0,
+                duration_ms=total_ms,
+                attributes={
+                    "gen_ai.operation.name": "invoke_agent",
+                    "gen_ai.agent.name": "irongate-agent",
+                    "gen_ai.system": "irongate",
+                    "gen_ai.request.model": self.model_name,
+                    "gen_ai.conversation.id": self.session_id,
+                    "irongate.engine": self.engine,
+                    "irongate.request_id": self.request_id,
+                    "irongate.zone_scope": self.zone_scope,
+                    "irongate.user.role": self.role,
+                    "irongate.run.status": self.status,
+                    "irongate.guard.blocked": self.guard_blocked,
+                    "irongate.taint.detected": self.taint_detected,
+                },
+            )
+            all_spans = [root_span, *self._spans]
+            self.store.save_trace(
+                trace_id=self.trace_id,
+                request_id=self.request_id,
+                session_id=self.session_id,
+                username=self.username,
+                role=self.role,
+                zone_scope=self.zone_scope,
+                engine=self.engine,
+                query=self.query,
+                status=self.status,
+                guard_blocked=self.guard_blocked,
+                taint_detected=self.taint_detected,
+                started_at=self.started_at,
+                duration_ms=total_ms,
+                spans=all_spans,
+                replay_events=list(self._replay_events),
+            )
+            self._finalized_summary = {
+                "trace_id": self.trace_id,
+                "status": self.status,
+                "duration_ms": total_ms,
+                "span_count": len(all_spans),
+            }
+            return dict(self._finalized_summary)
 
 
 class TraceStore:
@@ -308,8 +347,7 @@ class TraceStore:
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
+        conn = connect_sqlite(self.db_path)
         try:
             yield conn
             conn.commit()
@@ -354,6 +392,18 @@ class TraceStore:
                     duration_ms REAL NOT NULL,
                     attributes_json TEXT NOT NULL
                 )
+                """
+            )
+            conn.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_trace_runs_username_started
+                ON trace_runs (username, started_at DESC)
+                """
+            )
+            conn.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_trace_spans_trace_offset
+                ON trace_spans (trace_id, offset_ms)
                 """
             )
 
@@ -466,7 +516,7 @@ class TraceStore:
                            span_count, started_at, duration_ms
                     FROM trace_runs
                     WHERE username = ?
-                    ORDER BY started_at DESC
+                    ORDER BY started_at DESC, rowid DESC
                     LIMIT ?
                     """,
                     (username, safe_limit),
@@ -478,7 +528,7 @@ class TraceStore:
                            engine, query, status, guard_blocked, taint_detected,
                            span_count, started_at, duration_ms
                     FROM trace_runs
-                    ORDER BY started_at DESC
+                    ORDER BY started_at DESC, rowid DESC
                     LIMIT ?
                     """,
                     (safe_limit,),
@@ -522,10 +572,11 @@ class TraceStore:
                 end_time_unix_nano=int(r["end_time_unix_nano"]),
                 offset_ms=float(r["offset_ms"]),
                 duration_ms=float(r["duration_ms"]),
-                attributes=json.loads(r["attributes_json"]),
+                attributes=_loads_json_object(r["attributes_json"]),
             )
             for r in span_rows
         ]
+        replay_events = _loads_json_list(run["replay_events_json"])
         return {
             "trace_id": run["trace_id"],
             "request_id": run["request_id"],
@@ -542,7 +593,7 @@ class TraceStore:
             "started_at": run["started_at"],
             "duration_ms": float(run["duration_ms"]),
             "spans": [s.to_dict() for s in spans],
-            "replay_events": json.loads(run["replay_events_json"]),
+            "replay_events": replay_events,
             "_span_records": spans,
         }
 
@@ -550,29 +601,56 @@ class TraceStore:
         detail = self.get_trace(trace_id)
         if detail is None:
             return None
-        spans: list[SpanRecord] = detail["_span_records"]
-        return {
-            "resourceSpans": [
-                {
-                    "resource": {
-                        "attributes": [
-                            {"key": "service.name", "value": {"stringValue": "irongate-agent"}},
-                            {
-                                "key": "service.version",
-                                "value": {"stringValue": self.service_version},
-                            },
-                            {
-                                "key": "telemetry.sdk.name",
-                                "value": {"stringValue": "irongate-otel-genai"},
-                            },
-                        ]
-                    },
-                    "scopeSpans": [
+        return build_otlp_payload(detail, service_version=self.service_version)
+
+
+def _loads_json_object(raw: str | None) -> dict[str, Any]:
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _loads_json_list(raw: str | None) -> list[dict[str, Any]]:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        return []
+    return parsed if isinstance(parsed, list) else []
+
+
+def build_otlp_payload(
+    trace_detail: dict[str, Any], *, service_version: str = "2.0.0"
+) -> dict[str, Any]:
+    """Render an already-fetched trace detail dict as standards-compliant OTLP/JSON."""
+    spans: list[SpanRecord] = trace_detail["_span_records"]
+    return {
+        "resourceSpans": [
+            {
+                "resource": {
+                    "attributes": [
+                        {"key": "service.name", "value": {"stringValue": "irongate-agent"}},
                         {
-                            "scope": {"name": "irongate.agent", "version": self.service_version},
-                            "spans": [s.to_otlp_span() for s in spans],
-                        }
-                    ],
-                }
-            ]
-        }
+                            "key": "service.version",
+                            "value": {"stringValue": service_version},
+                        },
+                        {
+                            "key": "telemetry.sdk.name",
+                            "value": {"stringValue": "irongate-otel-genai"},
+                        },
+                    ]
+                },
+                "scopeSpans": [
+                    {
+                        "scope": {"name": "irongate.agent", "version": service_version},
+                        "spans": [s.to_otlp_span() for s in spans],
+                    }
+                ],
+            }
+        ]
+    }

@@ -153,6 +153,8 @@ class MCPGuardedToolRegistry:
 
     async def execute(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
         """Dispatch a PolicyEngine-approved tool invocation through its target FastMCP server."""
-        server = self._tool_server_map[tool_name]
+        server = self._tool_server_map.get(tool_name)
+        if server is None:
+            raise ValueError(f"Unknown MCP tool '{tool_name}'.")
         raw = await server.call_tool(tool_name, args)
         return _decode_mcp_result(raw)

@@ -31,6 +31,13 @@ ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
     ),
 }
 
+# Default zone scopes bound to simulated/proxy principals for each RBAC role
+ROLE_DEFAULT_SCOPES: dict[Role, tuple[str, ...]] = {
+    Role.VIEWER: ("zone_a",),
+    Role.OPERATOR: ("zone_a", "zone_b"),
+    Role.ADMIN: ("*",),
+}
+
 
 class Principal(BaseModel):
     """Authenticated user identity injected into every protected endpoint."""

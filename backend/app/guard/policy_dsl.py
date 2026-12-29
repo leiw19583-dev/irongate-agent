@@ -14,6 +14,7 @@ Security invariants:
 from __future__ import annotations
 
 import ast
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -221,93 +222,140 @@ def evaluate_safe_expression(expr: str, context: dict[str, Any]) -> bool:
     return bool(_eval_node(tree, context))
 
 
+def _compile_rules(parsed: Any) -> tuple[str, str, list[PolicyRule]]:
+    """Validate a parsed YAML mapping and compile all rules deterministically."""
+    if not isinstance(parsed, dict):
+        raise PolicySyntaxError("Policy YAML root must be a mapping.")
+
+    raw_rules = parsed.get("rules", [])
+    if not isinstance(raw_rules, list):
+        raise PolicySyntaxError("Policy YAML 'rules' must be a list.")
+
+    compiled_rules: list[PolicyRule] = []
+    for idx, item in enumerate(raw_rules):
+        if not isinstance(item, dict):
+            raise PolicySyntaxError(f"Rule #{idx} must be a mapping.")
+        rule_id = str(item.get("id", "")).strip()
+        if not rule_id:
+            raise PolicySyntaxError(f"Rule #{idx} is missing a non-empty 'id'.")
+        effect = str(item.get("effect", "")).strip().upper()
+        if effect not in VALID_EFFECTS:
+            raise PolicySyntaxError(
+                f"Rule '{rule_id}' has invalid effect '{effect}' (allowed: {VALID_EFFECTS})."
+            )
+        priority_raw = item.get("priority", 100)
+        try:
+            priority = int(priority_raw)
+        except (TypeError, ValueError) as exc:
+            raise PolicySyntaxError(
+                f"Rule '{rule_id}' has non-integer priority '{priority_raw}'."
+            ) from exc
+        match = item.get("match") or {}
+        if not isinstance(match, dict):
+            raise PolicySyntaxError(f"Rule '{rule_id}' match must be a mapping.")
+        tools_raw = match.get("tools", ["*"])
+        if isinstance(tools_raw, str):
+            tools = (tools_raw,)
+        elif isinstance(tools_raw, list) and tools_raw:
+            tools = tuple(str(t) for t in tools_raw)
+        else:
+            raise PolicySyntaxError(f"Rule '{rule_id}' must specify non-empty match.tools.")
+        when_expr = str(match.get("when", "True")).strip()
+        compiled_ast = compile_safe_expression(when_expr)
+        reason = str(item.get("reason", f"Matched policy rule '{rule_id}'.")).strip()
+        compiled_rules.append(
+            PolicyRule(
+                rule_id=rule_id,
+                priority=priority,
+                tools=tools,
+                when=when_expr,
+                effect=effect,
+                reason=reason,
+                compiled_ast=compiled_ast,
+            )
+        )
+
+    compiled_rules.sort(key=lambda r: (r.priority, r.rule_id))
+    version = str(parsed.get("version", "1.0"))
+    description = str(parsed.get("description", "")).strip()
+    return version, description, compiled_rules
+
+
 class PolicyStore:
-    """Hot-reloading declarative Policy-as-Code store backed by a YAML ruleset."""
+    """Thread-safe, hot-reloading declarative Policy-as-Code store backed by YAML.
+
+    Hot-reload resilience: if an operator saves a syntactically invalid YAML
+    file at runtime, the store retains the last known good compiled ruleset
+    (never failing open to an empty ruleset) and exposes `last_error` for
+    observability. Constructor loading is strict and raises on invalid files.
+    """
 
     def __init__(self, policy_path: Path | str) -> None:
         self.policy_path = Path(policy_path)
         self.version: str = "1.0"
         self.description: str = ""
+        self.last_error: str | None = None
         self._mtime_ns: int = -1
         self._rules: list[PolicyRule] = []
-        self.reload(force=True)
+        self._lock = threading.RLock()
+        self.reload(force=True, strict=True)
 
-    def reload(self, *, force: bool = False) -> bool:
-        """Reload YAML policy rules if the file mtime changed (or force=True)."""
-        if not self.policy_path.exists():
-            if force:
-                self._rules = []
-                self._mtime_ns = -1
-            return False
+    def reload(self, *, force: bool = False, strict: bool = False) -> bool:
+        """Reload YAML rules when file mtime changed (or force=True).
 
-        stat_mtime = self.policy_path.stat().st_mtime_ns
-        if not force and stat_mtime == self._mtime_ns:
-            return False
+        Returns True only when a new ruleset was compiled and installed. On parse
+        or validation errors, keeps the previous ruleset, records `last_error`,
+        and raises only when `strict=True` (initial load).
+        """
+        with self._lock:
+            if not self.policy_path.exists():
+                if force:
+                    self._rules = []
+                    self._mtime_ns = -1
+                    self.last_error = f"Policy file not found: {self.policy_path}"
+                return False
 
-        raw_text = self.policy_path.read_text(encoding="utf-8")
-        try:
-            parsed = yaml.safe_load(raw_text) or {}
-        except yaml.YAMLError as exc:
-            raise PolicySyntaxError(f"Invalid YAML syntax in {self.policy_path}: {exc}") from exc
+            try:
+                stat_mtime = self.policy_path.stat().st_mtime_ns
+                if not force and stat_mtime == self._mtime_ns:
+                    return False
+                raw_text = self.policy_path.read_text(encoding="utf-8")
+                try:
+                    parsed = yaml.safe_load(raw_text) or {}
+                except yaml.YAMLError as exc:
+                    raise PolicySyntaxError(
+                        f"Invalid YAML syntax in {self.policy_path}: {exc}"
+                    ) from exc
+                version, description, compiled_rules = _compile_rules(parsed)
+            except PolicySyntaxError as exc:
+                self.last_error = str(exc)
+                if strict:
+                    raise
+                return False
+            except OSError as exc:
+                self.last_error = f"Failed to read policy file {self.policy_path}: {exc}"
+                if strict:
+                    raise PolicySyntaxError(self.last_error) from exc
+                return False
 
-        if not isinstance(parsed, dict):
-            raise PolicySyntaxError("Policy YAML root must be a mapping.")
-
-        raw_rules = parsed.get("rules", [])
-        if not isinstance(raw_rules, list):
-            raise PolicySyntaxError("Policy YAML 'rules' must be a list.")
-
-        compiled_rules: list[PolicyRule] = []
-        for idx, item in enumerate(raw_rules):
-            if not isinstance(item, dict):
-                raise PolicySyntaxError(f"Rule #{idx} must be a mapping.")
-            rule_id = str(item.get("id", "")).strip()
-            if not rule_id:
-                raise PolicySyntaxError(f"Rule #{idx} is missing a non-empty 'id'.")
-            effect = str(item.get("effect", "")).strip().upper()
-            if effect not in VALID_EFFECTS:
-                raise PolicySyntaxError(
-                    f"Rule '{rule_id}' has invalid effect '{effect}' (allowed: {VALID_EFFECTS})."
-                )
-            priority = int(item.get("priority", 100))
-            match = item.get("match") or {}
-            tools_raw = match.get("tools", ["*"])
-            if isinstance(tools_raw, str):
-                tools = (tools_raw,)
-            elif isinstance(tools_raw, list) and tools_raw:
-                tools = tuple(str(t) for t in tools_raw)
-            else:
-                raise PolicySyntaxError(f"Rule '{rule_id}' must specify non-empty match.tools.")
-            when_expr = str(match.get("when", "True")).strip()
-            compiled_ast = compile_safe_expression(when_expr)
-            reason = str(item.get("reason", f"Matched policy rule '{rule_id}'.")).strip()
-            compiled_rules.append(
-                PolicyRule(
-                    rule_id=rule_id,
-                    priority=priority,
-                    tools=tools,
-                    when=when_expr,
-                    effect=effect,
-                    reason=reason,
-                    compiled_ast=compiled_ast,
-                )
-            )
-
-        compiled_rules.sort(key=lambda r: (r.priority, r.rule_id))
-        self.version = str(parsed.get("version", "1.0"))
-        self.description = str(parsed.get("description", "")).strip()
-        self._rules = compiled_rules
-        self._mtime_ns = stat_mtime
-        return True
+            # Atomic swap of the compiled snapshot; previous rules stay active on failure.
+            self.version = version
+            self.description = description
+            self._rules = compiled_rules
+            self._mtime_ns = stat_mtime
+            self.last_error = None
+            return True
 
     def list_rules(self, *, auto_reload: bool = True) -> list[PolicyRule]:
         if auto_reload:
             self.reload(force=False)
-        return list(self._rules)
+        with self._lock:
+            return list(self._rules)
 
     @property
     def mtime_ns(self) -> int:
-        return self._mtime_ns
+        with self._lock:
+            return self._mtime_ns
 
     def evaluate(
         self,
@@ -321,6 +369,7 @@ class PolicyStore:
     ) -> PolicyMatch | None:
         """Evaluate rules in ascending priority order; first matching rule wins."""
         self.reload(force=False)
+        rules = self.list_rules(auto_reload=False)
         context: dict[str, Any] = {
             "role": role,
             "zone": zone_scope,
@@ -330,7 +379,7 @@ class PolicyStore:
             "has_approval_token": bool(has_approval_token),
             "taint_detected": bool(taint_detected),
         }
-        for rule in self._rules:
+        for rule in rules:
             if "*" not in rule.tools and tool_name not in rule.tools:
                 continue
             if bool(_eval_node(rule.compiled_ast, context)):

@@ -41,6 +41,8 @@ def _parse_skill_markdown(path: Path) -> LoadedSkill:
         raise ValueError(f"Malformed YAML frontmatter in {path}")
 
     meta = yaml.safe_load(parts[1]) or {}
+    if not isinstance(meta, dict):
+        raise ValueError(f"SKILL.md frontmatter must be a mapping: {path}")
     body = parts[2].strip()
     name = str(meta.get("name") or path.parent.name).strip()
     description = str(meta.get("description") or "").strip()
@@ -62,13 +64,20 @@ def _parse_skill_markdown(path: Path) -> LoadedSkill:
 
 
 class SkillLoader:
-    """Loads skills/*/SKILL.md with mtime-based hot reload and deterministic trigger routing."""
+    """Loads skills/*/SKILL.md with mtime-based hot reload and deterministic trigger routing.
+
+    A malformed or half-written SKILL.md never takes down skill routing for the
+    rest of the directory: the loader skips the broken file, keeps its previous
+    known-good version if one was loaded, and records the parse error.
+    """
 
     def __init__(self, skills_dir: Path) -> None:
         self.skills_dir = skills_dir
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._skills: dict[str, LoadedSkill] = {}
+        self._by_path: dict[str, LoadedSkill] = {}
         self._mtimes: dict[str, int] = {}
+        self._errors: dict[str, str] = {}
         self.reload()
 
     def _scan_files(self) -> dict[str, int]:
@@ -81,23 +90,38 @@ class SkillLoader:
         }
 
     def reload(self) -> list[LoadedSkill]:
-        scanned = self._scan_files()
-        loaded: dict[str, LoadedSkill] = {}
-        for path_str in scanned:
-            skill = _parse_skill_markdown(Path(path_str))
-            loaded[skill.name] = skill
         with self._lock:
-            self._skills = loaded
+            scanned = self._scan_files()
+            loaded_by_path: dict[str, LoadedSkill] = {}
+            errors: dict[str, str] = {}
+            for path_str, mtime in scanned.items():
+                prev = self._by_path.get(path_str)
+                if prev is not None and self._mtimes.get(path_str) == mtime:
+                    loaded_by_path[path_str] = prev
+                    continue
+                try:
+                    loaded_by_path[path_str] = _parse_skill_markdown(Path(path_str))
+                except (OSError, ValueError, yaml.YAMLError) as exc:
+                    errors[path_str] = str(exc)
+                    if prev is not None:
+                        loaded_by_path[path_str] = prev
+            self._by_path = loaded_by_path
+            self._skills = {skill.name: skill for skill in loaded_by_path.values()}
             self._mtimes = scanned
+            self._errors = errors
             return list(self._skills.values())
 
     def reload_if_changed(self) -> bool:
-        scanned = self._scan_files()
         with self._lock:
+            scanned = self._scan_files()
             changed = scanned != self._mtimes
         if changed:
             self.reload()
         return changed
+
+    def list_errors(self) -> dict[str, str]:
+        with self._lock:
+            return dict(self._errors)
 
     def list_skills(self, *, auto_reload: bool = True) -> list[LoadedSkill]:
         if auto_reload:

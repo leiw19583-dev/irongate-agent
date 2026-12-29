@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from app.storage.sqlite_utils import connect_sqlite
+
 
 def compute_args_hash(tool_name: str, zone_scope: str, tool_args: dict[str, Any]) -> str:
     """Compute a deterministic SHA-256 fingerprint binding tool, zone, and exact arguments."""
@@ -82,16 +84,25 @@ class ApprovalStore:
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         if self._memory_conn is not None:
-            yield self._memory_conn
-            self._memory_conn.commit()
+            try:
+                yield self._memory_conn
+            except Exception:
+                self._memory_conn.rollback()
+                raise
+            else:
+                self._memory_conn.commit()
             return
-        conn = sqlite3.connect(self._db_path)
-        conn.row_factory = sqlite3.Row
+        conn = connect_sqlite(self._db_path)
         try:
             yield conn
             conn.commit()
         finally:
             conn.close()
+
+    def _begin_immediate(self, conn: sqlite3.Connection) -> None:
+        """Serialize read-modify-write approval transitions across processes (file DBs)."""
+        if self._memory_conn is None:
+            conn.execute("BEGIN IMMEDIATE")
 
     def _init_schema(self) -> None:
         with self._connect() as conn:
@@ -193,6 +204,7 @@ class ApprovalStore:
     ) -> tuple[ApprovalRecord, str]:
         now = time.time()
         with self._lock, self._connect() as conn:
+            self._begin_immediate(conn)
             row = conn.execute(
                 "SELECT * FROM l3_approvals WHERE approval_id = ?", (approval_id,)
             ).fetchone()
@@ -212,14 +224,16 @@ class ApprovalStore:
 
             token = self._sign_token(record.approval_id, record.requester, record.args_hash)
             token_digest = _hash_token(token)
-            conn.execute(
+            cursor = conn.execute(
                 """
                 UPDATE l3_approvals
                 SET status = 'APPROVED', approver = ?, decision_note = ?, token_hash = ?
-                WHERE approval_id = ?
+                WHERE approval_id = ? AND status = 'PENDING'
                 """,
                 (approver, note, token_digest, approval_id),
             )
+            if cursor.rowcount != 1:
+                raise ValueError("Approval request was modified concurrently; please refresh.")
             updated_row = conn.execute(
                 "SELECT * FROM l3_approvals WHERE approval_id = ?", (approval_id,)
             ).fetchone()
@@ -233,6 +247,7 @@ class ApprovalStore:
         note: str = "Rejected by admin",
     ) -> ApprovalRecord:
         with self._lock, self._connect() as conn:
+            self._begin_immediate(conn)
             row = conn.execute(
                 "SELECT * FROM l3_approvals WHERE approval_id = ?", (approval_id,)
             ).fetchone()
@@ -242,14 +257,16 @@ class ApprovalStore:
             if record.status != "PENDING":
                 raise ValueError(f"Cannot reject request in status '{record.status}'.")
 
-            conn.execute(
+            cursor = conn.execute(
                 """
                 UPDATE l3_approvals
                 SET status = 'REJECTED', approver = ?, decision_note = ?, token_hash = NULL
-                WHERE approval_id = ?
+                WHERE approval_id = ? AND status = 'PENDING'
                 """,
                 (approver, note, approval_id),
             )
+            if cursor.rowcount != 1:
+                raise ValueError("Approval request was modified concurrently; please refresh.")
             updated_row = conn.execute(
                 "SELECT * FROM l3_approvals WHERE approval_id = ?", (approval_id,)
             ).fetchone()
@@ -270,6 +287,9 @@ class ApprovalStore:
         token_digest = _hash_token(token)
 
         with self._lock, self._connect() as conn:
+            # BEGIN IMMEDIATE serializes concurrent token consumption across processes so
+            # exactly one caller can observe APPROVED and burn the single-use token.
+            self._begin_immediate(conn)
             row = conn.execute(
                 "SELECT * FROM l3_approvals WHERE token_hash = ?", (token_digest,)
             ).fetchone()
@@ -309,12 +329,21 @@ class ApprovalStore:
                     record.approval_id,
                 )
 
-            # Single-use burn persisted to SQLite so replays fail even across server restarts
-            conn.execute(
-                "UPDATE l3_approvals SET status = 'CONSUMED', token_hash = NULL "
-                "WHERE approval_id = ?",
-                (record.approval_id,),
+            # Single-use burn persisted to SQLite so replays fail even across server restarts.
+            # The conditional UPDATE + rowcount check is a compare-and-swap guard.
+            cursor = conn.execute(
+                """
+                UPDATE l3_approvals SET status = 'CONSUMED', token_hash = NULL
+                WHERE approval_id = ? AND status = 'APPROVED' AND token_hash = ?
+                """,
+                (record.approval_id, token_digest),
             )
+            if cursor.rowcount != 1:
+                return (
+                    False,
+                    "L3 approval token was consumed concurrently (single-use enforced).",
+                    record.approval_id,
+                )
             return True, "L3 approval token verified and consumed (single-use).", record.approval_id
 
     def list_records(self, *, username: str | None = None) -> list[dict[str, Any]]:

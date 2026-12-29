@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 from typing import AsyncIterator
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -13,6 +15,8 @@ from app.auth.rbac import Principal, can_access_scope
 from app.auth.security import get_current_principal
 from app.observability.otel_tracer import TraceStore
 from app.storage.database import AuditDatabase
+
+logger = logging.getLogger("irongate.stream")
 
 router = APIRouter(prefix="/api/v1/agent", tags=["agent-stream"])
 
@@ -118,7 +122,47 @@ async def stream_agent(
                     payload = {**payload, "trace_id": trace_session.trace_id}
                 trace_session.record_event(event_name, payload)
                 yield _format_sse(event_name, payload)
+        except asyncio.CancelledError:
+            # Client disconnected before the run completed: persist an honest trace status.
+            trace_session.record_event(
+                "client_disconnected",
+                {"request_id": request_id, "trace_id": trace_session.trace_id},
+            )
+            trace_session.finalize(status="cancelled")
+            raise
+        except Exception as exc:
+            # Never leak internal exception details or stack traces to SSE clients.
+            logger.exception("Agent stream failed for request_id=%s", request_id)
+            error_payload: dict[str, object] = {
+                "message": "Agent execution failed due to an internal error.",
+                "request_id": request_id,
+                "trace_id": trace_session.trace_id,
+            }
+            done_payload: dict[str, object] = {
+                "request_id": request_id,
+                "session_id": body.session_id,
+                "status": "error",
+                "engine": body.engine,
+                "trace_id": trace_session.trace_id,
+            }
+            audit_db.record(
+                request_id=request_id,
+                username=principal.username,
+                role=principal.role.value,
+                action="agent:stream",
+                resource_scope=body.zone_scope,
+                decision="ERROR",
+                detail=f"Stream aborted by unhandled {type(exc).__name__}",
+            )
+            trace_session.record_event("error", error_payload)
+            trace_session.record_event("done", done_payload)
+            trace_session.finalize(status="error")
+            yield _format_sse("error", error_payload)
+            yield _format_sse("done", done_payload)
+        else:
+            trace_session.finalize()
         finally:
+            # Idempotent safety net for early generator close before try/except completes.
             trace_session.finalize()
 
     return StreamingResponse(

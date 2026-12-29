@@ -245,6 +245,178 @@ class RuleBasedMockLLMClient(BaseLLMClient):
         )
 
 
+class LLMClientError(RuntimeError):
+    """Raised when an upstream OpenAI-compatible endpoint fails or returns malformed output."""
+
+
+# JSON-schema parameter definitions for every IronGate MCP tool (bound to real functions).
+TOOL_PARAMETER_SCHEMAS: dict[str, dict[str, Any]] = {
+    "get_device_status": {
+        "type": "object",
+        "properties": {
+            "device_id": {"type": "string"},
+            "zone": {"type": "string"},
+        },
+        "required": ["device_id"],
+    },
+    "read_modbus_registers": {
+        "type": "object",
+        "properties": {
+            "device_id": {"type": "string"},
+            "zone": {"type": "string"},
+        },
+        "required": ["device_id"],
+    },
+    "list_active_alarms": {
+        "type": "object",
+        "properties": {"zone": {"type": "string"}},
+    },
+    "search_maintenance_manual": {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string"},
+            "top_k": {"type": "integer"},
+        },
+        "required": ["query"],
+    },
+    "run_readonly_sql": {
+        "type": "object",
+        "properties": {"sql": {"type": "string"}},
+        "required": ["sql"],
+    },
+    "trigger_device_estop": {
+        "type": "object",
+        "properties": {
+            "device_id": {"type": "string"},
+            "reason": {"type": "string"},
+        },
+        "required": ["device_id"],
+    },
+    "search_service_logs": {
+        "type": "object",
+        "properties": {
+            "keyword": {"type": "string"},
+            "level": {"type": "string"},
+            "limit": {"type": "integer"},
+        },
+    },
+    "summarize_error_codes": {"type": "object", "properties": {}},
+}
+
+
+def build_tool_definitions(tools: list[ToolSpec]) -> list[dict[str, Any]]:
+    """Build OpenAI/DeepSeek-compatible function-calling definitions for the tool catalogue."""
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": TOOL_PARAMETER_SCHEMAS.get(
+                    tool.name, {"type": "object", "properties": {}}
+                ),
+            },
+        }
+        for tool in tools
+    ]
+
+
+def build_chat_messages(
+    *,
+    query: str,
+    zone_scope: str,
+    history: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Encode system prompt, user query, and prior ReAct turns as chat-completions messages."""
+    messages: list[dict[str, Any]] = [
+        {
+            "role": "system",
+            "content": (
+                "You are IronGate, an industrial & ops diagnostic agent. "
+                f"Active scope: {zone_scope}. Always use tools for live telemetry, logs, "
+                "SQL, or SOP manuals, cite exact file:Lstart-Lend spans when SOP hits are "
+                "returned, and answer concisely."
+            ),
+        },
+        {"role": "user", "content": query},
+    ]
+    for idx, step in enumerate(history, start=1):
+        call_id = f"call_ig_{idx}"
+        messages.append(
+            {
+                "role": "assistant",
+                "content": step.get("thought") or "",
+                "tool_calls": [
+                    {
+                        "id": call_id,
+                        "type": "function",
+                        "function": {
+                            "name": step.get("tool_name") or "",
+                            "arguments": json.dumps(
+                                step.get("tool_args") or {}, ensure_ascii=False, default=str
+                            ),
+                        },
+                    }
+                ],
+            }
+        )
+        obs_json = json.dumps(
+            step.get("observation"), ensure_ascii=False, default=str
+        )
+        messages.append({"role": "tool", "tool_call_id": call_id, "content": obs_json})
+    return messages
+
+
+def parse_chat_completion(data: Any) -> LLMDecision:
+    """Parse a chat-completions payload defensively into a typed LLMDecision."""
+    try:
+        choice = data["choices"][0]["message"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise LLMClientError("Upstream LLM response is missing 'choices[0].message'.") from exc
+    if not isinstance(choice, dict):
+        raise LLMClientError("Upstream LLM response message must be a JSON object.")
+
+    tool_calls = choice.get("tool_calls") or []
+    if tool_calls:
+        first_call = tool_calls[0] if isinstance(tool_calls, list) else None
+        fn = first_call.get("function") if isinstance(first_call, dict) else None
+        if not isinstance(fn, dict):
+            raise LLMClientError("Upstream LLM tool_call is missing its 'function' object.")
+        tool_name = str(fn.get("name") or "").strip()
+        if not tool_name:
+            raise LLMClientError("Upstream LLM tool_call is missing a function name.")
+
+        raw_args = fn.get("arguments")
+        parsed_args: dict[str, Any]
+        if isinstance(raw_args, dict):
+            parsed_args = dict(raw_args)
+        elif raw_args is None or (isinstance(raw_args, str) and not raw_args.strip()):
+            parsed_args = {}
+        elif isinstance(raw_args, str):
+            try:
+                decoded = json.loads(raw_args)
+            except json.JSONDecodeError as exc:
+                raise LLMClientError(
+                    f"Upstream LLM returned malformed JSON arguments for tool '{tool_name}'."
+                ) from exc
+            parsed_args = decoded if isinstance(decoded, dict) else {}
+        else:
+            parsed_args = {}
+
+        return LLMDecision(
+            thought=str(choice.get("content") or f"Calling tool {tool_name}."),
+            action_type="tool_call",
+            tool_name=tool_name,
+            tool_args=parsed_args,
+        )
+
+    return LLMDecision(
+        thought="Synthesizing final answer.",
+        action_type="final_answer",
+        final_answer=str(choice.get("content") or "No response content returned."),
+    )
+
+
 class OpenAICompatibleLLMClient(BaseLLMClient):
     """Real OpenAI / DeepSeek / Qwen compatible async HTTP client using JSON function calling."""
 
@@ -262,132 +434,30 @@ class OpenAICompatibleLLMClient(BaseLLMClient):
         history: list[dict[str, Any]],
         tools: list[ToolSpec],
     ) -> LLMDecision:
-        tool_schemas: dict[str, dict[str, Any]] = {
-            "get_device_status": {
-                "type": "object",
-                "properties": {
-                    "device_id": {"type": "string"},
-                    "zone": {"type": "string"},
-                },
-                "required": ["device_id"],
-            },
-            "read_modbus_registers": {
-                "type": "object",
-                "properties": {
-                    "device_id": {"type": "string"},
-                    "zone": {"type": "string"},
-                },
-                "required": ["device_id"],
-            },
-            "list_active_alarms": {
-                "type": "object",
-                "properties": {"zone": {"type": "string"}},
-            },
-            "search_maintenance_manual": {
-                "type": "object",
-                "properties": {
-                    "query": {"type": "string"},
-                    "top_k": {"type": "integer"},
-                },
-                "required": ["query"],
-            },
-            "run_readonly_sql": {
-                "type": "object",
-                "properties": {"sql": {"type": "string"}},
-                "required": ["sql"],
-            },
-            "trigger_device_estop": {
-                "type": "object",
-                "properties": {
-                    "device_id": {"type": "string"},
-                    "reason": {"type": "string"},
-                },
-                "required": ["device_id"],
-            },
-            "search_service_logs": {
-                "type": "object",
-                "properties": {
-                    "keyword": {"type": "string"},
-                    "level": {"type": "string"},
-                    "limit": {"type": "integer"},
-                },
-            },
-            "summarize_error_codes": {"type": "object", "properties": {}},
-        }
-        tool_defs = [
-            {
-                "type": "function",
-                "function": {
-                    "name": t.name,
-                    "description": t.description,
-                    "parameters": tool_schemas.get(t.name, {"type": "object", "properties": {}}),
-                },
-            }
-            for t in tools
-        ]
-        messages: list[dict[str, Any]] = [
-            {
-                "role": "system",
-                "content": (
-                    "You are IronGate, an industrial & ops diagnostic agent. "
-                    f"Active scope: {zone_scope}. Always use tools for live telemetry, logs, "
-                    "SQL, or SOP manuals, cite exact file:Lstart-Lend spans when SOP hits are "
-                    "returned, and answer concisely."
-                ),
-            },
-            {"role": "user", "content": query},
-        ]
-        for idx, step in enumerate(history, start=1):
-            call_id = f"call_ig_{idx}"
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": step.get("thought") or "",
-                    "tool_calls": [
-                        {
-                            "id": call_id,
-                            "type": "function",
-                            "function": {
-                                "name": step.get("tool_name") or "",
-                                "arguments": json.dumps(
-                                    step.get("tool_args") or {}, ensure_ascii=False
-                                ),
-                            },
-                        }
-                    ],
-                }
-            )
-            obs_json = json.dumps(step.get("observation"), ensure_ascii=False)
-            messages.append({"role": "tool", "tool_call_id": call_id, "content": obs_json})
+        messages = build_chat_messages(query=query, zone_scope=zone_scope, history=history)
+        tool_defs = build_tool_definitions(tools)
 
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            resp = await client.post(
-                f"{self.base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {self.api_key}"},
-                json={
-                    "model": self.model,
-                    "messages": messages,
-                    "tools": tool_defs,
-                    "temperature": 0.1,
-                },
-            )
-            resp.raise_for_status()
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                resp = await client.post(
+                    f"{self.base_url}/chat/completions",
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    json={
+                        "model": self.model,
+                        "messages": messages,
+                        "tools": tool_defs,
+                        "temperature": 0.1,
+                    },
+                )
+        except httpx.HTTPError as exc:
+            raise LLMClientError(
+                f"Upstream LLM request failed ({type(exc).__name__})."
+            ) from exc
+
+        if resp.status_code >= 400:
+            raise LLMClientError(f"Upstream LLM returned HTTP {resp.status_code}.")
+        try:
             data = resp.json()
-
-        choice = data["choices"][0]["message"]
-        tool_calls = choice.get("tool_calls") or []
-        if tool_calls:
-            fn = tool_calls[0]["function"]
-            parsed_args = json.loads(fn.get("arguments") or "{}")
-            return LLMDecision(
-                thought=choice.get("content") or f"Calling tool {fn['name']}.",
-                action_type="tool_call",
-                tool_name=fn["name"],
-                tool_args=parsed_args,
-            )
-
-        return LLMDecision(
-            thought="Synthesizing final answer.",
-            action_type="final_answer",
-            final_answer=choice.get("content") or "No response content returned.",
-        )
+        except ValueError as exc:
+            raise LLMClientError("Upstream LLM returned a non-JSON response body.") from exc
+        return parse_chat_completion(data)

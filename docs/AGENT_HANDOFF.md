@@ -45,12 +45,14 @@
 | `backend/app/api/` | `routes_auth.py`、`routes_approval.py`、`routes_sandbox.py`、`routes_knowledge.py`、`routes_stream.py` | 分别负责认证审计、L3 审批、MCP/沙箱故障注入、RAG/Skill 查询、SSE 流式诊断 |
 | `sandboxes/device_sim/` & `sandboxes/manuals/` | 独立脱敏工业设备故障仿真沙箱 + 4 份脱敏 SOP 规程手册 | 支持 `CRANE-01`/`CRANE-02`/`GATE-02`/`SILO-08`、Modbus 40001–40005 与行级出处检索 |
 | `skills/*/SKILL.md` | `crane-fault-diagnosis`、`db-ops-audit` 声明式技能规范 | `db-ops-audit` 严格锁定为只读 L1/L2 工具白名单 |
-| `backend/app/core/graph_agent.py` | 官方 `LangGraph` 状态机引擎（`select_skill -> plan -> guard -> execute_mcp`） | 接入 `MemorySaver` 检查点，默认引擎，支持 `engine="native_react"` 切换对照 |
+| `backend/app/core/graph_agent.py` | 官方 `LangGraph` 状态机引擎（`select_skill -> plan -> guard -> execute_mcp`） | 接入 `MemorySaver` 检查点，默认引擎，支持 `engine="native_react"` 切换对照；运行时原语复用 `agent_runtime.py` |
+| `backend/app/core/agent_runtime.py` | 双引擎共享运行时（技能路由、Loop Guard 指纹、守卫 Span、MCP 执行与 CaMeL 污点传播、SSE 事件负载构造） | 任何跨引擎安全语义改动只需改此模块，并保持 `engine` / `mcp_server` 字段差异 |
+| `backend/app/storage/sqlite_utils.py` | 统一 SQLite 连接助手（Row 工厂、`busy_timeout=5000`、文件库 WAL） | 审计库 / L3 审批库 / Trace 库共用，保障并发流式写入稳定 |
 | `mcp_servers/industrial_sandbox_mcp.py` & `ops_diagnostics_mcp.py` | 双独立 `FastMCP` 服务端（插件 A 6 工具 + 插件 B 2 工具） | 插件 B 内置代码级 `redact_secrets` 凭据脱敏，双 Server 均通过真实 `stdio` 跨进程握手测试 |
-| `frontend/` | `index.html`、`styles.css`、`app.js` 零构建 Web 控制台 | FastAPI 挂载在 `/` 与 `/static`，内置 5 个一键演练剧本、故障注入与 L3 审批闭环 |
-| `backend/app/observability/otel_tracer.py` & `routes_traces.py` | OpenTelemetry `gen_ai.*` / `mcp.*` 语义 Span 追踪、SQLite 持久化、OTLP/JSON 导出与跨用户 RBAC 隔离 | 每次流式执行自动透传 `X-Trace-ID`，支持 Waterfall 耗时归因与零 LLM 成本离线回放 |
-| `evals/` | `datasets/*.json`（85 用例）+ `run_eval.py` 自动化门禁（含 `--live-llm`） | 每次 push 在 GitHub Actions 自动执行 `--strict`，输出 `docs/EVAL_REPORT.md` |
-| `backend/tests/` | `test_v01` ~ `test_v20_otel_and_eval85.py`（共 55 项） | 全部在 GitHub Actions CI 自动执行 |
+| `frontend/` | `index.html`、`styles.css`、`app.js` 零构建 Web 控制台 | FastAPI 挂载在 `/` 与 `/static`，内置 5 个一键演练剧本、故障注入与 L3 审批闭环；SSE 解析具备分块/CRLF/异常帧容错 |
+| `backend/app/observability/otel_tracer.py` & `routes_traces.py` | OpenTelemetry `gen_ai.*` / `mcp.*` 语义 Span 追踪、SQLite 持久化、OTLP/JSON 导出与跨用户 RBAC 隔离 | 每次流式执行自动透传 `X-Trace-ID`，支持 Waterfall 耗时归因与零 LLM 成本离线回放；`finalize` 幂等并区分 `error`/`cancelled` |
+| `evals/` | `datasets/*.json`（85 用例）+ 模块化评测包（`common.py`、`red_team/*`、`rag_eval.py`、`e2e_eval.py`、`report.py`、`live_llm.py`、`suite.py`）+ 薄 CLI `run_eval.py`（含 `--live-llm`） | 每次 push 在 GitHub Actions 自动执行 `--strict`，输出 `docs/EVAL_REPORT.md`；新增 case 只需在 `evals/red_team/` 注册 handler |
+| `backend/tests/` | `test_v01` ~ `test_v20_otel_and_eval85.py` + `test_v21_engineering_hardening.py`（共 73 项） | 全部在 GitHub Actions CI 自动执行 |
 
 ---
 
@@ -85,3 +87,4 @@
 | 2026-12-27 | Antigravity | 发布 **`v1.1.0`**（CaMeL 间接注入污点追踪 `L2_TAINT_GUARD` + SQLite 持久化 `l3_approvals` 哈希存储防重启重放 + 标准多轮 Function Calling + ADR-013/014） | `ruff` 0 错；`pytest` 38/38 零警告；GitHub Actions `63b359b` 全绿 | 推进 `v1.2.0` Policy-as-Code 与独立 MCP 代理 |
 | 2026-12-27 | Antigravity | 发布 **`v1.2.0`**（YAML Policy-as-Code + 零 `eval()` 安全 AST 沙箱 + Dry-Run API + 独立透明 `stdio` MCP 防火墙代理含 Discovery Hiding + Web 控制台升级 + 75 用例 Eval + 真实 `deepseek-chat` 4/4 验证 + ADR-015/016） | `ruff` 0 错；`pytest` 50/50 零警告；75 用例 Eval 门禁全绿（红队 45/45 100%）；真实 `deepseek-chat` 4/4 PASS；GitHub Actions `5260a3c` 全绿 | 推进 `v2.0.0` OTel GenAI 瀑布流与 85 用例 Eval |
 | 2026-12-29 | Antigravity | 发布 **`v2.0.0`**（OpenTelemetry `gen_ai.*`/`mcp.*` 语义追踪器 + SQLite `trace_runs`/`trace_spans` 持久化 + OTLP/JSON 导出 + 跨用户 RBAC 隔离 + Web 控制台 Waterfall 瀑布图与离线回放 + 85 用例 Eval 门禁 + ADR-017/Q13） | `ruff` 0 错；`pytest` 55/55 零警告；85 用例 Eval 门禁全绿（红队与追踪 55/55 100%）；实机抓取 `demo_v20_otel_waterfall.png` | `v2.0.0` 全蓝图满配收官！作者主攻 Python/算法与 `INTERVIEW_QA.md` 13 问复盘 |
+| 2026-12-29 | Claude Code (DeepSeek V4.1 Flash) | 工程审计与高收益重构（不改版本号、**未 push/tag**）：抽离 `agent_runtime.py` 消除双引擎重复逻辑；`evals/run_eval.py` 按职责拆分为 `evals/` 模块化包；`sqlite_utils.py`（WAL + busy_timeout）与 L3 审批 `BEGIN IMMEDIATE` + 条件 UPDATE 行数校验防并发双花；`PolicyStore` 热加载容错保留上一版规则、`SkillLoader` 跳过坏文件保留旧版；SQL AST UNION 补 `LIMIT 100`；OTel `finalize` 幂等与 SSE `error`/`cancelled` 状态；`LLMClientError` 安全解析；前端 SSE 解析健壮性；新增 18 项回归测试与 ADR-018 | `ruff` 5 目录 0 错；`pytest -v` 73/73 零警告；85 用例 Eval 门禁全绿；`node --check frontend/app.js` 通过；本地提交（未 push/tag） | 待用户验收重构并拍板下一阶段创新方向后再统一推送发布 |

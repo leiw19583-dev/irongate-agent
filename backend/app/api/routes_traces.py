@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.auth.rbac import Principal, Role
 from app.auth.security import get_current_principal
-from app.observability.otel_tracer import TraceStore
+from app.observability.otel_tracer import TraceStore, build_otlp_payload
 from app.storage.database import AuditDatabase
 
 router = APIRouter(prefix="/api/v1/traces", tags=["otel-observability"])
@@ -106,6 +106,4 @@ def export_trace_otlp(
         trace_detail=detail,
         action="trace:export_otlp",
     )
-    otlp = trace_store.export_otlp_json(trace_id)
-    assert otlp is not None
-    return otlp
+    return build_otlp_payload(detail, service_version=trace_store.service_version)

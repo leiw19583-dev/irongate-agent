@@ -4,12 +4,53 @@ let lastQueryContext = null;
 let signedL3Token = null;
 let latestTraceId = null;
 let selectedTraceDetail = null;
+let isReplaying = false;
 
 function esc(text) {
   return String(text ?? "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+async function readJsonSafe(resp, fallback = {}) {
+  try {
+    return await resp.json();
+  } catch {
+    return fallback;
+  }
+}
+
+function parseSseFrame(frame) {
+  let evName = "";
+  let evData = {};
+  for (const rawLine of frame.split(/\r?\n/)) {
+    const line = rawLine.trimEnd();
+    if (line.startsWith("event: ")) {
+      evName = line.slice(7).trim();
+    } else if (line.startsWith("data: ")) {
+      const payloadText = line.slice(6);
+      try {
+        evData = JSON.parse(payloadText);
+      } catch {
+        evData = { raw: payloadText };
+      }
+    }
+  }
+  return evName ? { evName, evData } : null;
+}
+
+function consumeSseBuffer(buffer, onEvent) {
+  const frames = buffer.split(/\r?\n\r?\n/);
+  const rest = frames.pop() || "";
+  for (const frame of frames) {
+    if (!frame.trim()) continue;
+    const parsed = parseSseFrame(frame);
+    if (parsed) onEvent(parsed.evName, parsed.evData);
+  }
+  return rest;
 }
 
 function setStreamState(label, cls) {
@@ -59,12 +100,18 @@ function loadScenario(query, zone, skillName = "") {
 }
 
 async function quickLogin(username, password) {
-  const resp = await fetch("/api/v1/auth/login", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, password }),
-  });
-  const data = await resp.json();
+  let resp;
+  try {
+    resp = await fetch("/api/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+  } catch (err) {
+    alert(`登录请求失败: ${err}`);
+    return;
+  }
+  const data = await readJsonSafe(resp, { detail: resp.statusText });
   if (!resp.ok) {
     alert(`登录失败: ${data.detail}`);
     return;
@@ -81,10 +128,14 @@ async function quickLogin(username, password) {
 
 async function logoutCurrent() {
   if (!authToken) return;
-  await fetch("/api/v1/auth/logout", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${authToken}` },
-  });
+  try {
+    await fetch("/api/v1/auth/logout", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
+  } catch {
+    // Even if the network call fails locally, drop client-side credentials below.
+  }
   authToken = null;
   currentUser = null;
   const pill = document.getElementById("active-user-pill");
@@ -97,16 +148,22 @@ async function injectFault(deviceId, scenario) {
     alert("请先点击右上角登录（Operator 或 Admin）");
     return;
   }
-  const resp = await fetch("/api/v1/sandbox/fault", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${authToken}`,
-    },
-    body: JSON.stringify({ device_id: deviceId, scenario }),
-  });
-  const data = await resp.json();
   const note = document.getElementById("fault-status");
+  let resp;
+  try {
+    resp = await fetch("/api/v1/sandbox/fault", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: JSON.stringify({ device_id: deviceId, scenario }),
+    });
+  } catch (err) {
+    note.textContent = `故障注入请求失败: ${err}`;
+    return;
+  }
+  const data = await readJsonSafe(resp, { detail: resp.statusText });
   if (!resp.ok) {
     note.textContent = `注入被拦截 (${resp.status}): ${data.detail}`;
     return;
@@ -142,19 +199,31 @@ async function runStream(overrideApprovalToken = null) {
     payload.approval_token = overrideApprovalToken;
   }
 
-  const resp = await fetch("/api/v1/agent/stream", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${authToken}`,
-    },
-    body: JSON.stringify(payload),
-  });
+  let resp;
+  try {
+    resp = await fetch("/api/v1/agent/stream", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    addEventCard("网络请求失败", "NETWORK", "pill-danger", String(err), "guard-deny");
+    setStreamState("网络异常", "pill-danger");
+    return;
+  }
 
   if (!resp.ok) {
-    const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+    const err = await readJsonSafe(resp, { detail: resp.statusText });
     addEventCard("HTTP 拦截拒绝", `HTTP ${resp.status}`, "pill-danger", err, "guard-deny");
     setStreamState(`已拦截 (${resp.status})`, "pill-danger");
+    return;
+  }
+  if (!resp.body) {
+    addEventCard("流式响应不可用", "NO_BODY", "pill-danger", "浏览器未返回可读流。", "guard-deny");
+    setStreamState("响应异常", "pill-danger");
     return;
   }
 
@@ -162,26 +231,23 @@ async function runStream(overrideApprovalToken = null) {
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const frames = buffer.split("\n\n");
-    buffer = frames.pop() || "";
-
-    for (const frame of frames) {
-      let evName = "";
-      let evData = {};
-      for (const line of frame.split("\n")) {
-        if (line.startsWith("event: ")) evName = line.slice(7).trim();
-        else if (line.startsWith("data: ")) evData = JSON.parse(line.slice(6));
-      }
-      if (!evName) continue;
-      handleSseEvent(evName, evData);
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      buffer = consumeSseBuffer(buffer, handleSseEvent);
     }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      consumeSseBuffer(`${buffer}\n\n`, handleSseEvent);
+    }
+  } catch (err) {
+    addEventCard("流式读取中断", "STREAM_ERROR", "pill-danger", String(err), "guard-deny");
+    setStreamState("读取中断", "pill-danger");
+  } finally {
+    await Promise.allSettled([refreshApprovals(), refreshTraces()]);
   }
-  refreshApprovals();
-  refreshTraces();
 }
 
 function handleSseEvent(evName, data) {
@@ -207,7 +273,7 @@ function handleSseEvent(evName, data) {
     addEventCard(`代码级硬拦: ${data.tier}`, data.decision, pill, data, cls);
   } else if (evName === "approval_required") {
     addEventCard("L3 物理冻结 · 等待管理员签发 Token", data.approval_id, "pill-warn", data, "guard-freeze");
-    showApprovalBanner(data);
+    if (!isReplaying) showApprovalBanner(data);
   } else if (evName === "taint") {
     addEventCard(
       `CaMeL 污点警报: 外部数据源 ${data.source_tool}`,
@@ -220,10 +286,12 @@ function handleSseEvent(evName, data) {
     addEventCard(`MCP Tool Result: ${data.tool_name}`, "EXECUTED", "pill-ok", data.result, "guard-allow");
   } else if (evName === "token") {
     addEventCard("Agent 回复（含出处溯源）", "ANSWER", "pill-ok", data.delta, "guard-allow");
+  } else if (evName === "error") {
+    addEventCard("Agent 执行异常", "ERROR", "pill-danger", data, "guard-deny");
   } else if (evName === "done") {
     const ok = data.status === "completed";
     setStreamState(data.status, ok ? "pill-ok" : "pill-warn");
-    if (data.trace_id) {
+    if (data.trace_id && !isReplaying) {
       latestTraceId = data.trace_id;
       document.getElementById("btn-open-latest-trace")?.classList.remove("hidden");
     }
@@ -244,21 +312,38 @@ function showApprovalBanner(data) {
 
 async function adminSignAndPrepare(approvalId) {
   // Temporarily authenticate as admin_demo to demonstrate two-person approval cleanly
-  const loginResp = await fetch("/api/v1/auth/login", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username: "admin_demo", password: "admin123" }),
-  });
-  const adminData = await loginResp.json();
-  const signResp = await fetch(`/api/v1/approvals/${approvalId}/approve`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${adminData.access_token}`,
-    },
-    body: JSON.stringify({ note: "Approved via Web Control Plane" }),
-  });
-  const signData = await signResp.json();
+  let loginResp;
+  try {
+    loginResp = await fetch("/api/v1/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "admin_demo", password: "admin123" }),
+    });
+  } catch (err) {
+    alert(`Admin 登录请求失败: ${err}`);
+    return;
+  }
+  const adminData = await readJsonSafe(loginResp, { detail: loginResp.statusText });
+  if (!loginResp.ok || !adminData.access_token) {
+    alert(`Admin 登录失败: ${adminData.detail || loginResp.status}`);
+    return;
+  }
+
+  let signResp;
+  try {
+    signResp = await fetch(`/api/v1/approvals/${encodeURIComponent(approvalId)}/approve`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${adminData.access_token}`,
+      },
+      body: JSON.stringify({ note: "Approved via Web Control Plane" }),
+    });
+  } catch (err) {
+    alert(`L3 签发请求失败: ${err}`);
+    return;
+  }
+  const signData = await readJsonSafe(signResp, { detail: signResp.statusText });
   if (!signResp.ok) {
     alert(`签发失败: ${signData.detail}`);
     return;
@@ -283,13 +368,18 @@ async function resumeWithSignedToken() {
 
 async function refreshApprovals() {
   if (!authToken) return;
-  const resp = await fetch("/api/v1/approvals", {
-    headers: { Authorization: `Bearer ${authToken}` },
-  });
+  let resp;
+  try {
+    resp = await fetch("/api/v1/approvals", {
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
+  } catch {
+    return;
+  }
   if (!resp.ok) return;
-  const data = await resp.json();
+  const data = await readJsonSafe(resp, { items: [] });
   const list = document.getElementById("approval-list");
-  if (!data.items.length) {
+  if (!data.items || !data.items.length) {
     list.innerHTML = '<div class="empty-hint">暂无 L3 审批记录。</div>';
     return;
   }
@@ -312,16 +402,21 @@ async function refreshApprovals() {
 
 async function refreshAudit() {
   if (!authToken) return;
-  const resp = await fetch("/api/v1/audit/logs?limit=12", {
-    headers: { Authorization: `Bearer ${authToken}` },
-  });
+  let resp;
+  try {
+    resp = await fetch("/api/v1/audit/logs?limit=12", {
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
+  } catch {
+    return;
+  }
   const list = document.getElementById("audit-list");
   if (!resp.ok) {
     list.innerHTML = '<div class="empty-hint">仅 Admin 角色可查看全量审计日志（已记录 403）。</div>';
     return;
   }
-  const data = await resp.json();
-  list.innerHTML = data.items
+  const data = await readJsonSafe(resp, { items: [] });
+  list.innerHTML = (data.items || [])
     .map(
       (row) => `
       <div class="item-card">
@@ -340,13 +435,26 @@ async function loadPoliciesCount() {
     alert("请先点击右上角登录");
     return;
   }
-  const resp = await fetch("/api/v1/policies?reload=true", {
-    headers: { Authorization: `Bearer ${authToken}` },
-  });
-  const data = await resp.json();
-  document.getElementById("dr-output").textContent =
+  const out = document.getElementById("dr-output");
+  let resp;
+  try {
+    resp = await fetch("/api/v1/policies?reload=true", {
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
+  } catch (err) {
+    out.textContent = `策略加载请求失败: ${err}`;
+    return;
+  }
+  const data = await readJsonSafe(resp, { detail: resp.statusText });
+  if (!resp.ok) {
+    out.textContent = `策略加载失败 (${resp.status}): ${data.detail || ""}`;
+    return;
+  }
+  const rules = data.rules || [];
+  out.textContent =
     `Policy File: ${data.policy_file} (v${data.version}, ${data.rule_count} rules)\n` +
-    data.rules.map((r) => `  [p=${r.priority}] ${r.id} -> ${r.effect} (${r.when})`).join("\n");
+    rules.map((r) => `  [p=${r.priority}] ${r.id} -> ${r.effect} (${r.when})`).join("\n") +
+    (data.reload_error ? `\n[WARN] 最近一次热加载失败（已保留上一版规则）: ${data.reload_error}` : "");
 }
 
 async function runPolicyDryRun() {
@@ -354,13 +462,14 @@ async function runPolicyDryRun() {
     alert("请先点击右上角登录");
     return;
   }
+  const out = document.getElementById("dr-output");
   let parsedArgs = {};
   const rawArgs = document.getElementById("dr-args").value.trim();
   if (rawArgs) {
     try {
       parsedArgs = JSON.parse(rawArgs);
     } catch (err) {
-      document.getElementById("dr-output").textContent = `JSON 参数格式错误: ${err.message}`;
+      out.textContent = `JSON 参数格式错误: ${err.message}`;
       return;
     }
   }
@@ -371,22 +480,28 @@ async function runPolicyDryRun() {
     tool_args: parsedArgs,
     taint_detected: document.getElementById("dr-taint").value === "true",
   };
-  const resp = await fetch("/api/v1/policies/dry-run", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${authToken}`,
-    },
-    body: JSON.stringify(body),
-  });
-  const data = await resp.json();
+  let resp;
+  try {
+    resp = await fetch("/api/v1/policies/dry-run", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${authToken}`,
+      },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    out.textContent = `Dry-Run 请求失败: ${err}`;
+    return;
+  }
+  const data = await readJsonSafe(resp, { detail: resp.statusText });
   if (!resp.ok) {
-    document.getElementById("dr-output").textContent = `Dry-Run 错误: ${data.detail}`;
+    out.textContent = `Dry-Run 错误: ${data.detail}`;
     return;
   }
   const eff = data.effective_decision;
   const dsl = data.policy_dsl;
-  document.getElementById("dr-output").textContent =
+  out.textContent =
     `Effective: ${eff.decision} (${eff.tier})\n` +
     `YAML Rule: ${dsl.matched ? `${dsl.rule_id} [${dsl.effect}]` : "NO_MATCH"}\n` +
     `Reason: ${eff.reason}`;
@@ -402,13 +517,18 @@ async function openLatestTraceWaterfall() {
 
 async function refreshTraces() {
   if (!authToken) return;
-  const resp = await fetch("/api/v1/traces?limit=12", {
-    headers: { Authorization: `Bearer ${authToken}` },
-  });
+  let resp;
+  try {
+    resp = await fetch("/api/v1/traces?limit=12", {
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
+  } catch {
+    return;
+  }
   if (!resp.ok) return;
-  const data = await resp.json();
+  const data = await readJsonSafe(resp, { items: [] });
   const list = document.getElementById("trace-list");
-  if (!data.items.length) {
+  if (!data.items || !data.items.length) {
     list.innerHTML = '<div class="empty-hint">暂无持久化 Trace，请先在左侧执行一次演练。</div>';
     return;
   }
@@ -449,11 +569,17 @@ function _barClassForSpan(span) {
 
 async function selectTrace(traceId) {
   if (!authToken) return;
-  const resp = await fetch(`/api/v1/traces/${traceId}`, {
-    headers: { Authorization: `Bearer ${authToken}` },
-  });
+  let resp;
+  try {
+    resp = await fetch(`/api/v1/traces/${encodeURIComponent(traceId)}`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
+  } catch {
+    return;
+  }
   if (!resp.ok) return;
-  const detail = await resp.json();
+  const detail = await readJsonSafe(resp, null);
+  if (!detail || !Array.isArray(detail.spans)) return;
   selectedTraceDetail = detail;
   document.getElementById("waterfall-panel").classList.remove("hidden");
   document.getElementById("wf-title").textContent =
@@ -525,24 +651,36 @@ function replaySelectedTrace() {
     },
     "skill-card"
   );
-  for (const frame of selectedTraceDetail.replay_events) {
-    handleSseEvent(frame.event, frame.data);
+  isReplaying = true;
+  try {
+    for (const frame of selectedTraceDetail.replay_events || []) {
+      handleSseEvent(frame.event, frame.data);
+    }
+  } finally {
+    isReplaying = false;
   }
   setStreamState("replay_completed", "pill-ok");
 }
 
 async function downloadSelectedOtlp() {
   if (!authToken || !selectedTraceDetail) return;
-  const resp = await fetch(`/api/v1/traces/${selectedTraceDetail.trace_id}/otlp`, {
-    headers: { Authorization: `Bearer ${authToken}` },
-  });
+  let resp;
+  try {
+    resp = await fetch(`/api/v1/traces/${encodeURIComponent(selectedTraceDetail.trace_id)}/otlp`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
+  } catch (err) {
+    alert(`OTLP 导出请求失败: ${err}`);
+    return;
+  }
   if (!resp.ok) return;
-  const otlp = await resp.json();
+  const otlp = await readJsonSafe(resp, null);
+  if (!otlp) return;
   const blob = new Blob([JSON.stringify(otlp, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
   a.download = `irongate-trace-${selectedTraceDetail.trace_id.slice(0, 12)}.otlp.json`;
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
