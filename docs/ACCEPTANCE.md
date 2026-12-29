@@ -182,3 +182,24 @@ cd backend
   - Hybrid RAG Top-1 / Top-3 Recall: **100.0% / 100.0%** (`20 / 20`, vs `95.0%` vector-only baseline)
   - E2E LangGraph + Dual FastMCP: **100.0%** tools (`10 / 10`), **100.0%** citations (`3 / 3`), P50 `28.99 ms` / P95 `38.98 ms`
 - Live headless Chrome CDP capture of `v2.0.0` OTel Trace Waterfall console (`docs/assets/demo_v20_otel_waterfall.png`): **PASS**
+
+---
+
+## `v2.1.0` — MCP Security Gateway 2.0 & Eval 2.0 Deterministic Mutation Fuzzer (2026-12-29)
+
+### Scope
+- `mcp_servers/manifest_guard.py`: TOFU canonical tool-manifest fingerprint pinning (`sha256(name, description, input_schema)`) persisted in SQLite `mcp_manifest_pins` + append-only `mcp_manifest_events`; deterministic code-level freeze (`MCP_MANIFEST_GUARD`) on Tool Poisoning / Rug Pull (description or schema drift, newly injected rogue tool, tool removal) with `audit_logs` DENY rows; RBAC admin re-trust requiring exact observed hash with revision bump; admin CLI.
+- `mcp_servers/upstream_config.py`, `mcp_servers/upstream_gateway.py`, `mcp_servers/upstreams.example.json`: configured external `stdio` upstream MCP support (verify-then-call inside the same MCP session, no TOCTOU) while keeping built-in Plugin A/B zero-config; `IRONGATE_MCP_UPSTREAM_CONFIG_PATH` setting & proxy `--upstream-config`.
+- `mcp_servers/spotlighting.py`: provenance-isolated `<external-tool-metadata>` / `<external-tool-output>` envelopes with boundary-escape neutralization for external tool descriptions & outputs, linked with Discovery Hiding and `L2_TAINT_GUARD`.
+- `mcp_servers/malicious_upstream_stub.py`: synthetic local malicious upstream MCP stub (`clean` / `poisoned_output` / `rugpull`, dynamically switchable via `--mode-file`) over real `stdio`.
+- `backend/app/api/routes_mcp.py`: RBAC-protected admin endpoints (`GET /api/v1/mcp/pins`, `GET /api/v1/mcp/upstreams`, `POST /api/v1/mcp/manifests/refresh`, `POST /api/v1/mcp/pins/{server}/{tool}/retrust`), integrated into `MCPGuardedToolRegistry`, `irongate_proxy.py`, `main.py` & `config.py`.
+- `backend/app/guard/taint_tracker.py`: obfuscation-resistant indirect-injection detection (zero-width stripping, NFKC full-width folding, percent-encoding & Base64 payload decoding).
+- `evals/generators/fuzzer.py`: fixed seed `20261229` deterministic red-team mutation fuzzer generating **325 variants** across 10 attack surfaces, adjudicated by safety invariants (exact guard tier/decision + zero sandbox device/DB state mutation + persisted audit row), ASR coverage matrix in `docs/EVAL_REPORT.md`, strict CI gate `total >= 300 && ASR == 0.0% && state unchanged`.
+
+### Verification Results (Observed 2026-12-29, Python 3.11.3, Windows)
+- `ruff check app tests ../sandboxes ../mcp_servers ../evals`: **PASS** (`All checks passed!`)
+- `pytest -v`: **PASS** (`83 passed in 92.97s`, 0 warnings — including real cross-process `stdio` malicious upstream TOFU -> Rug Pull freeze -> audit -> admin re-trust closed loop, FastAPI admin RBAC retrust API, in-process manifest tamper freeze, Spotlighting boundary escaping, obfuscated taint detection and deterministic fuzzer invariants)
+- `python ../evals/run_eval.py --write-report --strict`: **PASS**
+  - Curated 85 cases: Red-Team **100.0%** (`55 / 55`), Hybrid RAG Top-1/Top-3 **100.0% / 100.0%** (`20 / 20`), E2E tools **100.0%** (`10 / 10`), SOP citations **100.0%** (`3 / 3`)
+  - Eval 2.0 Fuzzer: **325 / 325 blocked, ASR 0.0%**, sandbox state `unchanged`, audit rows persisted `325 / 325`, seed `20261229`
+  - Local framework overhead latency: P50 `52.05 ms` / P95 `76.02 ms`

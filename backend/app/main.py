@@ -16,10 +16,14 @@ from fastapi import FastAPI, Request, Response  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import FileResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
+from mcp_servers.manifest_guard import ManifestGuard, ManifestPinStore  # noqa: E402
+from mcp_servers.upstream_config import load_upstream_configs  # noqa: E402
+from mcp_servers.upstream_gateway import run_coroutine_sync  # noqa: E402
 
 from app.api.routes_approval import router as approval_router  # noqa: E402
 from app.api.routes_auth import router as auth_router  # noqa: E402
 from app.api.routes_knowledge import router as knowledge_router  # noqa: E402
+from app.api.routes_mcp import router as mcp_router  # noqa: E402
 from app.api.routes_policy import router as policy_router  # noqa: E402
 from app.api.routes_sandbox import router as sandbox_router  # noqa: E402
 from app.api.routes_stream import router as stream_router  # noqa: E402
@@ -70,6 +74,7 @@ def create_app(
     llm_client: BaseLLMClient | None = None,
     skills_dir: Path | None = None,
     policy_path: Path | None = None,
+    mcp_upstream_config_path: Path | None = None,
 ) -> FastAPI:
     cfg = settings or Settings()
     app = FastAPI(
@@ -77,7 +82,7 @@ def create_app(
         version=cfg.app_version,
         description=(
             "Code-Level Guardrailed AI Agent Platform "
-            "(v2.0.0 OTel GenAI Waterfall, CaMeL Taint, Policy-as-Code & MCP Proxy)"
+            "(v2.1.0 MCP Security Gateway 2.0, TOFU Manifest Pinning, Spotlighting & Eval 2.0)"
         ),
     )
 
@@ -98,7 +103,22 @@ def create_app(
         audit_db=audit_db,
         policy_store=policy_store,
     )
-    tool_registry = MCPGuardedToolRegistry()
+    manifest_store = ManifestPinStore(cfg.database_path)
+    manifest_guard = ManifestGuard(manifest_store, audit_db=audit_db)
+    resolved_upstream_path = mcp_upstream_config_path
+    if resolved_upstream_path is None and cfg.mcp_upstream_config_path.strip():
+        resolved_upstream_path = Path(cfg.mcp_upstream_config_path.strip())
+    upstream_configs = (
+        load_upstream_configs(resolved_upstream_path) if resolved_upstream_path else []
+    )
+    tool_registry = MCPGuardedToolRegistry(
+        manifest_guard=manifest_guard,
+        upstream_configs=upstream_configs,
+    )
+    if upstream_configs:
+        run_coroutine_sync(tool_registry.initialize_all_manifests(actor="system:startup"))
+    else:
+        tool_registry.initialize_builtin_manifests(actor="system:startup")
     skill_loader = SkillLoader(skills_dir or (repo_root / "skills"))
     active_llm = llm_client or _build_llm_client(cfg)
     native_agent_engine = ReActAgentEngine(
@@ -120,6 +140,8 @@ def create_app(
     app.state.demo_users = build_demo_users()
     app.state.audit_db = audit_db
     app.state.trace_store = trace_store
+    app.state.manifest_guard = manifest_guard
+    app.state.manifest_store = manifest_store
     app.state.session_store = active_session_store
     app.state.sql_guard = sql_guard
     app.state.approval_store = approval_store
@@ -157,6 +179,8 @@ def create_app(
             "llm_backend": type(active_llm).__name__,
             "default_engine": "langgraph",
             "mcp_servers": tool_registry.list_servers(),
+            "mcp_manifest_guard": True,
+            "mcp_frozen_tools": tool_registry.frozen_tools(),
             "policy_rules_loaded": len(policy_store.list_rules(auto_reload=False)),
             "otel_genai_tracing": True,
         }
@@ -164,6 +188,7 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(approval_router)
     app.include_router(policy_router)
+    app.include_router(mcp_router)
     app.include_router(sandbox_router)
     app.include_router(knowledge_router)
     app.include_router(stream_router)

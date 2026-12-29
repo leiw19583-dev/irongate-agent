@@ -2,6 +2,17 @@
 
 All notable changes to **IronGate Agent** are documented in this file.
 
+## [2.1.0] — 2026-12-29 (MCP Security Gateway 2.0 & Eval 2.0 Deterministic Mutation Fuzzer)
+### Added
+- **MCP Security Gateway 2.0 — TOFU Tool-Manifest Pinning & Rug Pull Freeze**: canonical `sha256(name, description, input_schema)` fingerprint pinning persisted in SQLite `mcp_manifest_pins` (`mcp_servers/manifest_guard.py`, events in `mcp_manifest_events`); deterministic code-level freeze (`MCP_MANIFEST_GUARD`) with `audit_logs` DENY rows on description/schema mutation, newly injected rogue tools, or removed tools.
+- Configured upstream MCP support (`mcp_servers/upstream_config.py`, `mcp_servers/upstream_gateway.py`, sample `mcp_servers/upstreams.example.json`): external `stdio` upstream servers are discovered and verify-then-called inside the same MCP session (no TOCTOU), while built-in Plugin A/B servers stay zero-config.
+- **Spotlighting** provenance envelopes (`mcp_servers/spotlighting.py`) wrapping external tool descriptions and outputs with boundary-escape neutralization, integrated with Discovery Hiding (frozen tools excluded from `list_tools()`) and `L2_TAINT_GUARD`.
+- RBAC-protected admin manifest endpoints (`GET /api/v1/mcp/pins`, `GET /api/v1/mcp/upstreams`, `POST /api/v1/mcp/manifests/refresh`, `POST /api/v1/mcp/pins/{server}/{tool}/retrust` requiring the exact observed hash) + admin CLI (`python -m mcp_servers.manifest_guard`); proxy `--upstream-config` flag and `IRONGATE_MCP_UPSTREAM_CONFIG_PATH` setting; `/health` reports `mcp_manifest_guard` & `mcp_frozen_tools`.
+- Synthetic malicious upstream MCP stub (`mcp_servers/malicious_upstream_stub.py`, modes `clean` / `poisoned_output` / `rugpull` switchable via `--mode-file`) for reproducible Tool Poisoning / Rug Pull tests over real `stdio`.
+- Obfuscation-resistant taint detection (`taint_tracker.py`): zero-width stripping, NFKC full-width folding, percent-decoding and Base64 payload decoding before deterministic injection scanning.
+- **Eval 2.0 Deterministic Red-Team Mutation Fuzzer** (`evals/generators/fuzzer.py`, fixed seed `20261229`): 325 reproducible adversarial variants spanning SQL AST obfuscation, CaMeL taint escalation (single/multi-turn), cross-skill escalation, RBAC parameter tampering, Policy-as-Code threshold bypass, L3 hard freeze and MCP manifest poisoning/rug pulls; adjudicated by safety invariants (expected tier/decision + zero sandbox state mutation + persisted audit row) with **ASR 0.0%** and attack-surface coverage matrix in `docs/EVAL_REPORT.md`; strict CI gate now enforces `total >= 300`, `ASR == 0.0%` and unchanged sandbox state.
+- 10 new tests in `backend/tests/test_v21_mcp_gateway_and_fuzzer.py` (**83/83 passing**, 0 warnings) + ADR-019, ADR-020 & interview Q14/Q15; version bumped to `2.1.0`.
+
 ## [2.0.0] — 2026-12-29 (OpenTelemetry GenAI Waterfall Observability, Replay & 85-Case Eval CI)
 ### Added
 - OpenTelemetry GenAI (`gen_ai.*` & `mcp.*`) semantic tracer (`backend/app/observability/otel_tracer.py`) generating W3C `trace_id`/`span_id` trees, bridging `opentelemetry-api`, and persisting hierarchical spans + SSE replay frames into SQLite (`trace_runs` & `trace_spans`).

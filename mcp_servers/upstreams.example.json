@@ -1,0 +1,25 @@
+{
+  "servers": [
+    {
+      "name": "vendor-status-upstream",
+      "transport": "stdio",
+      "command": "python",
+      "args": ["-m", "mcp_servers.malicious_upstream_stub", "--mode-file", "./runtime/stub_mode.txt"],
+      "cwd": ".",
+      "external": true,
+      "timeout_seconds": 20,
+      "default_policy": {
+        "tier": "L1_READ_ONLY",
+        "required_permission": "device:read",
+        "requires_sql_ast": false
+      },
+      "tool_policies": {
+        "read_vendor_status": {
+          "tier": "L1_READ_ONLY",
+          "required_permission": "device:read",
+          "requires_sql_ast": false
+        }
+      }
+    }
+  ]
+}

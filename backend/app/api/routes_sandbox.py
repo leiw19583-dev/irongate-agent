@@ -38,6 +38,7 @@ def list_mcp_tools(
                 "requires_sql_ast": spec.requires_sql_ast,
                 "description": spec.description,
                 "permitted_for_current_role": has_permission(principal, spec.required_permission),
+                "frozen": registry.is_tool_frozen(spec.name),
             }
             for spec in registry.list_specs()
         ],

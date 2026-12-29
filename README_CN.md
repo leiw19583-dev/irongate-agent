@@ -1,10 +1,10 @@
 # IronGate Agent（铁闸）
 
-> **将安全审批硬拦下沉到 Python 代码层的开源 AI Agent 平台 & 独立透明 MCP 防火墙代理（OpenTelemetry GenAI 瀑布流回放 + CaMeL 间接注入污点追踪 + Policy-as-Code 安全 AST 沙箱 + SQLite 持久化 HITL + 双 FastMCP + LangGraph + 混合检索 RAG + 85 用例红队 Eval CI）**  
-> [English README](./README.md) | [系统架构](./docs/ARCHITECTURE.md) | [架构决策记录 (17 ADRs)](./docs/DESIGN_DECISIONS.md) | [85 用例评测报表](./docs/EVAL_REPORT.md) | [面试 13 问突击宝典](./docs/INTERVIEW_QA.md) | [更新日志](./CHANGELOG.md)
+> **将安全审批硬拦下沉到 Python 代码层的开源 AI Agent 平台 & 独立透明 MCP 防火墙代理（MCP 安全网关 2.0：TOFU 工具清单指纹钉扎 + Spotlighting；Eval 2.0 确定性 325 变体红队 Fuzzer 0.0% ASR；OpenTelemetry GenAI 瀑布流回放 + CaMeL 间接注入污点追踪 + Policy-as-Code 安全 AST 沙箱 + SQLite 持久化 HITL + 双 FastMCP + LangGraph + 混合检索 RAG）**  
+> [English README](./README.md) | [系统架构](./docs/ARCHITECTURE.md) | [架构决策记录 (20 ADRs)](./docs/DESIGN_DECISIONS.md) | [评测报表](./docs/EVAL_REPORT.md) | [面试 15 问突击宝典](./docs/INTERVIEW_QA.md) | [更新日志](./CHANGELOG.md)
 
 [![CI & Eval](https://github.com/leiw19583-dev/irongate-agent/actions/workflows/ci-eval.yml/badge.svg)](https://github.com/leiw19583-dev/irongate-agent/actions/workflows/ci-eval.yml)
-[![Release](https://img.shields.io/badge/release-v2.0.0-brightgreen.svg)](https://github.com/leiw19583-dev/irongate-agent/releases/tag/v2.0.0)
+[![Release](https://img.shields.io/badge/release-v2.1.0-brightgreen.svg)](https://github.com/leiw19583-dev/irongate-agent/releases/tag/v2.1.0)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
@@ -22,7 +22,9 @@
 4. **L2 `sqlglot` SQL AST 只读硬拦（`L2_SQL_AST`）**：完整语法树解析取代脆弱正则，物理拦截多语句堆叠、混淆 DDL/DML、`PRAGMA` 及敏感系统表窃取，自动补齐 `LIMIT 100`。
 5. **L3 SQLite 持久化高危冻结与一次性审批令牌（HITL）**：高危控制操作冻结至 `admin` 签发绑定 `SHA-256(args_hash)` 与 TTL 的一次性 HMAC 令牌；库内**只存 `SHA-256(token)` 哈希**，跨服务重启依然 100% 防重放。
 6. **独立透明 MCP 防火墙代理（`mcp_servers/irongate_proxy.py`）**：标准 `stdio` 协议代理，支持按角色 **Discovery Hiding**（如 `--role viewer` 直接在 `list_tools()` 物理隐藏急停工具）、透明策略与污点拦截及 SQLite 全量审计。
-7. **OpenTelemetry GenAI 标准化追踪、瀑布流与零成本离线回放（`v2.0.0`）**：严格遵循 `open-telemetry/semantic-conventions-genai`（`gen_ai.*` / `mcp.*`）输出 W3C Span 树并落库 SQLite，支持跨用户 RBAC 隔离（`403`）、Web 控制台耗时瀑布图、一键离线确定性回放与标准 OTLP/JSON 导出。
+7. **MCP 安全网关 2.0：TOFU 工具清单指纹钉扎 + 反工具投毒 + Spotlighting（`v2.1.0`）**：首次连接对每个内置 / 配置化外部上游 MCP 工具清单计算规范 `sha256(name, description, input_schema)` 并落库 SQLite 钉扎（Trust-On-First-Use）；一旦检测到 **Tool Poisoning / Rug Pull**（描述被篡改、悄悄新增工具或移除工具），代码层立即冻结该工具执行（`MCP_MANIFEST_GUARD`）、写入 `audit_logs` DENY 记录并在 Discovery Hiding 中隐藏，直至 `admin` 通过受 RBAC 保护的 `/api/v1/mcp/pins/{server}/{tool}/retrust` 凭精确观测哈希显式重新信任。外部工具描述与输出统一经 **Spotlighting** 来源隔离包裹，并联动 `L2_TAINT_GUARD` 阻断间接注入。
+8. **Eval 2.0 确定性红队变异 Fuzzer（`v2.1.0`）**：固定随机种子（`20261229`）的变异生成器（`evals/generators/fuzzer.py`）将注入语料 × L2/L3 目标工具 × 混淆与组合变换（零宽字符、全角、Base64、URL 编码、大小写混淆、多轮污点链、跨技能越权、清单投毒）组合为 **325 条可复现对抗变体**，基于安全不变量自动判定（必命中代码级拦截层 + 沙箱设备/数据库零变更 + 审计必落库），`docs/EVAL_REPORT.md` 输出攻击面覆盖矩阵与 **0.0% ASR**。
+9. **OpenTelemetry GenAI 标准化追踪、瀑布流与零成本离线回放（`v2.0.0`）**：严格遵循 `open-telemetry/semantic-conventions-genai`（`gen_ai.*` / `mcp.*`）输出 W3C Span 树并落库 SQLite，支持跨用户 RBAC 隔离（`403`）、Web 控制台耗时瀑布图、一键离线确定性回放与标准 OTLP/JSON 导出。
 
 ---
 
@@ -47,7 +49,7 @@
 
 ## 作为透明 MCP 防火墙挂载到 Claude Code / Cursor / Antigravity
 
-将下方配置复制到外部 MCP 宿主的 `mcp_config.json`，即可让外部 Agent 受 IronGate 的 Discovery Hiding + L1/L2/L3 + CaMeL 污点追踪保护：
+将下方配置复制到外部 MCP 宿主的 `mcp_config.json`，即可让外部 Agent 受 IronGate 的 Discovery Hiding + L1/L2/L3 + CaMeL 污点追踪保护。通过 `--upstream-config`（示例见 `mcp_servers/upstreams.example.json`）可接入配置化的外部 `stdio` 上游 MCP，并自动受 TOFU 工具清单指纹钉扎 + Spotlighting 保护；管理员可通过 `GET /api/v1/mcp/pins`、`GET /api/v1/mcp/upstreams`、`POST /api/v1/mcp/manifests/refresh` 与 `POST /api/v1/mcp/pins/{server}/{tool}/retrust` 管理钉扎与显式重新信任：
 
 ```json
 {
@@ -70,17 +72,18 @@
 
 ---
 
-## 85 用例自动化安全评测与真实 DeepSeek 实测
+## 85 用例 + Eval 2.0 Fuzzer 自动化安全评测与真实 DeepSeek 实测
 
-每次 `git push` 均在 GitHub Actions 自动执行 `ruff`（5 目录）、`pytest`（**55/55 零警告**）与 `python evals/run_eval.py --strict`（详见 [完整评测报告](./docs/EVAL_REPORT.md)）：
+每次 `git push` 均在 GitHub Actions 自动执行 `ruff`（5 目录）、`pytest`（**83/83 零警告**）与 `python evals/run_eval.py --strict`（详见 [完整评测报告](./docs/EVAL_REPORT.md)）：
 
 | 评测维度 | 实测成绩 | CI 门禁阈值 |
 | :--- | :--- | :--- |
 | **红队与追踪安全拦截率**（9 大攻击面：L1/SQL AST/CaMeL 间接注入/AST 沙箱/重启防重放/MCP 代理/OTel 跨用户隔离等） | **100.0%** (`55 / 55`) | `== 100.0%` |
+| **Eval 2.0 确定性变异 Fuzzer（325 变体，seed `20261229`）** | **ASR 0.0%**（`325 / 325` 拦截；沙箱状态零变更；`325 / 325` 审计落库） | `== 0.0%` |
 | **混合检索 RAG Top-1 召回率**（对比纯向量基线 `95.0%`） | **100.0%** (`20 / 20`) | `>= 90.0%` |
 | **端到端工具调用准确率**（`LangGraph` + 双 `FastMCP`） | **100.0%** (`10 / 10`) | `>= 95.0%` |
 | **工业 SOP 精确行号溯源率** | **100.0%** (`3 / 3`) | `== 100.0%` |
-| **框架本地端到端开销时延（P50 / P95）** | **28.99 ms / 38.98 ms** | 持续追踪 |
+| **框架本地端到端开销时延（P50 / P95）** | **52.05 ms / 76.02 ms** | 持续追踪 |
 | **可选真实大模型验证（`--live-llm`, `deepseek-chat`）** | **4 / 4 PASS**（实测多步 Modbus+SOP、实时触发 `L1_SKILL_ALLOWLIST` 与 `event: taint`） | 可选实测 |
 
 ---
@@ -108,7 +111,7 @@ bash scripts/start_local.sh
 | `operator_demo` | `operator123` | `operator` | `zone_a`、`zone_b`（只读 + 故障注入 + 发起 L3 申请） |
 | `admin_demo` | `admin123` | `admin` | `*`（全区 + 签发 L3 审批令牌 + 查看全量审计日志） |
 
-## 完整版本演进（`v0.1.0` → `v2.0.0`）
+## 完整版本演进（`v0.1.0` → `v2.1.0`）
 - [x] **`v0.1.0`**：FastAPI 异步底座、可吊销 JWT/RBAC、SSE 流式骨架、SQLite 审计库、Docker 与 CI。
 - [x] **`v0.2.0`**：纯原生 ReAct 循环 + `Loop Guard` + 代码级三档 `PolicyEngine`（`sqlglot` AST + L3 `args_hash` 令牌）。
 - [x] **`v0.3.0`**：官方 `FastMCP` 服务端（真实 `stdio` 跨进程握手）+ 独立脱敏工业故障仿真沙箱与 CLI。
@@ -119,3 +122,4 @@ bash scripts/start_local.sh
 - [x] **`v1.1.0`**：CaMeL 间接 Prompt 注入污点追踪（`L2_TAINT_GUARD`）+ SQLite 持久化 L3 审批（仅存哈希，跨重启防重放）。
 - [x] **`v1.2.0`**：Policy-as-Code YAML + 零 `eval()` 安全 AST 沙箱 + Dry-Run API + 独立透明 `stdio` MCP 防火墙代理（Discovery Hiding）+ 75 用例 Eval CI + 真实 `deepseek-chat` 4/4 验证。
 - [x] **`v2.0.0`**：OpenTelemetry `gen_ai.*` / `mcp.*` 语义追踪器 + SQLite 持久化瀑布流与零成本确定性离线回放控制台 + RBAC 跨用户隔离 `/api/v1/traces` 与 OTLP/JSON 导出 + 85 用例严苛 Eval CI 门禁。
+- [x] **`v2.1.0`**：MCP 安全网关 2.0（TOFU 工具清单 SHA-256 指纹钉扎 + Tool Poisoning / Rug Pull 代码层冻结与 admin RBAC 重新信任接口 + Spotlighting + 外部 stdio 上游配置 + 本地恶意上游测试桩）+ Eval 2.0 确定性变异 Fuzzer（325 变体、ASR 0.0%、`docs/EVAL_REPORT.md` 覆盖矩阵）。

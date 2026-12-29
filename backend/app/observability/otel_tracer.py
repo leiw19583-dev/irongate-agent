@@ -39,7 +39,7 @@ def _get_otel_tracer() -> Any | None:
     if otel_trace is None:
         return None
     if _OTEL_TRACER is None:
-        _OTEL_TRACER = otel_trace.get_tracer("irongate.agent", "2.0.0")
+        _OTEL_TRACER = otel_trace.get_tracer("irongate.agent", "2.1.0")
     return _OTEL_TRACER
 
 
@@ -338,7 +338,7 @@ class TraceSession:
 class TraceStore:
     """Durable SQLite persistence and OTLP/JSON exporter for GenAI traces."""
 
-    def __init__(self, db_path: str, service_version: str = "2.0.0") -> None:
+    def __init__(self, db_path: str, service_version: str = "2.1.0") -> None:
         self.db_path = db_path
         self.service_version = service_version
         if db_path != ":memory:":
@@ -625,7 +625,7 @@ def _loads_json_list(raw: str | None) -> list[dict[str, Any]]:
 
 
 def build_otlp_payload(
-    trace_detail: dict[str, Any], *, service_version: str = "2.0.0"
+    trace_detail: dict[str, Any], *, service_version: str = "2.1.0"
 ) -> dict[str, Any]:
     """Render an already-fetched trace detail dict as standards-compliant OTLP/JSON."""
     spans: list[SpanRecord] = trace_detail["_span_records"]

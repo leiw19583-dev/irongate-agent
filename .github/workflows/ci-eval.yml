@@ -35,5 +35,5 @@ jobs:
       - name: Run pytest suite
         run: pytest -v
 
-      - name: Run 85-case Red-Team & Accuracy Eval Gate
+      - name: Run Eval 2.0 Gate (85 curated + 325 fuzzer variants)
         run: python ../evals/run_eval.py --strict

@@ -1,27 +1,36 @@
-"""Independent Protocol-Aware Transparent MCP Security Proxy Gateway (v1.2.0).
+"""Independent Protocol-Aware Transparent MCP Security Proxy Gateway (v2.1.0).
 
 Allows external MCP hosts (Claude Code, Cursor, Claude Desktop, Antigravity) to
 connect directly to IronGate as a drop-in security firewall over stdio MCP:
 
 1. Discovery Hiding:
    Tools that the configured `--role` has no RBAC permission to execute (for example
-   `trigger_device_estop` when running with `--role viewer`) are NEVER registered
+   `trigger_device_estop` when running with `--role viewer`), tools denied by
+   Policy-as-Code, and tools frozen by the TOFU manifest guard are NEVER registered
    in the proxy's `list_tools()` manifest, shrinking the LLM attack surface.
-2. Transparent Code-Level Interception:
+2. TOFU Manifest Pinning + Spotlighting:
+   Every configured upstream MCP server manifest is pinned by canonical SHA-256
+   `(name, description, input_schema)`. Description or tool injections (Tool Poisoning /
+   Rug Pull) freeze the tool in code until an admin re-trusts it. External tool
+   descriptions & outputs are Spotlight-wrapped as untrusted data.
+3. Transparent Code-Level Interception:
    Every `call_tool()` request passes deterministically through IronGate's full
    PolicyEngine (L1 RBAC + L1 Parameter Scope + L2 CaMeL Taint + L2 Policy-as-Code
    YAML AST DSL + L2 sqlglot SQL AST + L3 Durable SQLite HITL Approval) and writes
-   an immutable audit record before forwarding to upstream Plugin A / Plugin B MCP.
+   an immutable audit record before forwarding to upstream MCP servers.
 
 Usage:
     python -m mcp_servers.irongate_proxy --role viewer --zone zone_a
+    python -m mcp_servers.irongate_proxy --role operator --upstream-config upstreams.json
 """
 
 from __future__ import annotations
 
 import argparse
+import inspect
 import sys
 import uuid
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +57,16 @@ from app.guard.policy_engine import PolicyEngine  # noqa: E402
 from app.guard.sql_ast_guard import SQLASTGuard  # noqa: E402
 from app.guard.taint_tracker import TaintContext, scan_tool_output_for_taint  # noqa: E402
 from app.storage.database import AuditDatabase  # noqa: E402
+from mcp_servers.manifest_guard import (  # noqa: E402
+    AUDIT_ENFORCE,
+    ManifestGuard,
+    ManifestPinStore,
+)
+from mcp_servers.upstream_config import (  # noqa: E402
+    UpstreamServerConfig,
+    load_upstream_configs,
+)
+from mcp_servers.upstream_gateway import run_coroutine_sync  # noqa: E402
 
 
 def _build_proxy_principal(role_name: str, zone_scope: str) -> Principal:
@@ -65,6 +84,49 @@ def _build_proxy_principal(role_name: str, zone_scope: str) -> Principal:
     )
 
 
+def _make_dynamic_external_tool(
+    tool_name: str,
+    description: str,
+    input_schema: dict[str, Any],
+    dispatch: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
+) -> Any:
+    """Build a FastMCP-compatible async function reflecting an upstream JSON schema."""
+
+    async def _dynamic_tool(**kwargs: Any) -> dict[str, Any]:
+        arguments = {key: value for key, value in kwargs.items() if value is not None}
+        return await dispatch(tool_name, arguments)
+
+    _dynamic_tool.__name__ = tool_name
+    _dynamic_tool.__qualname__ = tool_name
+    _dynamic_tool.__doc__ = description
+
+    properties = (input_schema or {}).get("properties") or {}
+    required = set((input_schema or {}).get("required") or [])
+    params: list[inspect.Parameter] = []
+    if isinstance(properties, dict):
+        for prop_name in sorted(properties):
+            if (
+                not isinstance(prop_name, str)
+                or not prop_name.isidentifier()
+                or prop_name.startswith("_")
+                or prop_name == "kwargs"
+            ):
+                continue
+            default = inspect.Parameter.empty if prop_name in required else None
+            params.append(
+                inspect.Parameter(
+                    prop_name,
+                    inspect.Parameter.KEYWORD_ONLY,
+                    default=default,
+                    annotation=Any,
+                )
+            )
+    _dynamic_tool.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
+        parameters=params, return_annotation=dict[str, Any]
+    )
+    return _dynamic_tool
+
+
 def build_irongate_proxy_server(
     *,
     role: str = "viewer",
@@ -73,6 +135,8 @@ def build_irongate_proxy_server(
     policy_path: str | Path | None = None,
     secret_key: str | None = None,
     registry: MCPGuardedToolRegistry | None = None,
+    upstream_config_path: str | Path | None = None,
+    upstream_configs: list[UpstreamServerConfig] | None = None,
 ) -> tuple[FastMCP, PolicyEngine, AuditDatabase, list[str]]:
     """Construct a role-scoped transparent MCP proxy with Discovery Hiding & Guardrails."""
     cfg = Settings()
@@ -95,8 +159,28 @@ def build_irongate_proxy_server(
         audit_db=audit_db,
         policy_store=policy_store,
     )
-    tool_registry = registry or MCPGuardedToolRegistry()
+    manifest_store = ManifestPinStore(resolved_db)
+    manifest_guard = ManifestGuard(manifest_store, audit_db=audit_db)
+
+    resolved_configs = list(upstream_configs or [])
+    if not resolved_configs and upstream_config_path:
+        resolved_configs = load_upstream_configs(upstream_config_path)
+
+    if registry is not None:
+        tool_registry = registry
+        if tool_registry.manifest_guard is None:
+            tool_registry.manifest_guard = manifest_guard
+    else:
+        tool_registry = MCPGuardedToolRegistry(
+            manifest_guard=manifest_guard,
+            upstream_configs=resolved_configs,
+        )
     proxy_mcp = FastMCP("irongate-mcp-proxy")
+
+    # TOFU-pin built-in manifests and discover configured external upstream servers
+    run_coroutine_sync(
+        tool_registry.initialize_all_manifests(actor=f"mcp_proxy:{principal.role.value}")
+    )
 
     # Session-scoped CaMeL taint tracker across external host MCP tool calls
     taint_state = {"ctx": TaintContext(user_query="external_mcp_host_session")}
@@ -111,6 +195,26 @@ def build_irongate_proxy_server(
             return {"blocked": True, "decision": "DENY", "reason": f"Unknown tool '{tool_name}'."}
 
         req_id = f"mcp-{uuid.uuid4().hex[:12]}"
+        if tool_registry.is_tool_frozen(tool_name):
+            reason = tool_registry.freeze_reason(tool_name)
+            if tool_registry.manifest_guard is not None:
+                tool_registry.manifest_guard.audit_event(
+                    request_id=req_id,
+                    actor=principal.username,
+                    role=principal.role.value,
+                    action=AUDIT_ENFORCE,
+                    scope=zone_scope,
+                    decision="DENY",
+                    detail=f"Blocked proxy call to frozen manifest tool '{tool_name}': {reason}",
+                )
+            return {
+                "blocked": True,
+                "decision": "DENY",
+                "tier": "MCP_MANIFEST_GUARD",
+                "reason": reason,
+                "request_id": req_id,
+            }
+
         decision = policy_engine.evaluate(
             request_id=req_id,
             principal=principal,
@@ -146,6 +250,8 @@ def build_irongate_proxy_server(
         if spec is None:
             return False
         if not has_permission(principal, spec.required_permission):
+            return False
+        if tool_registry.is_tool_frozen(tool_name):
             return False
         # Also hide tools unconditionally denied for this role by Policy-as-Code
         match = policy_store.evaluate(
@@ -240,6 +346,22 @@ def build_irongate_proxy_server(
                 approval_token=approval_token,
             )
 
+    # Dynamically expose trusted, role-permitted external upstream tools with spotlighted metadata
+    for external_tool in tool_registry.list_external_tool_names():
+        if not _can_expose(external_tool):
+            continue
+        spec = tool_registry.get_spec(external_tool)
+        description = spec.description if spec is not None else ""
+        schema = tool_registry.get_external_input_schema(external_tool)
+        dynamic_fn = _make_dynamic_external_tool(
+            external_tool,
+            description,
+            schema,
+            lambda name, arguments: _guarded_dispatch(name, arguments),
+        )
+        proxy_mcp.add_tool(dynamic_fn, name=external_tool, description=description)
+        exposed_tools.append(external_tool)
+
     return proxy_mcp, policy_engine, audit_db, exposed_tools
 
 
@@ -268,6 +390,11 @@ def main() -> None:
         default="",
         help="Path to Policy-as-Code YAML file (defaults to policies/default_policy.yaml).",
     )
+    parser.add_argument(
+        "--upstream-config",
+        default="",
+        help="Optional JSON file declaring external upstream MCP servers (stdio).",
+    )
     args = parser.parse_args()
 
     proxy_mcp, _, _, _ = build_irongate_proxy_server(
@@ -275,6 +402,7 @@ def main() -> None:
         zone_scope=args.zone,
         db_path=args.db or None,
         policy_path=args.policy or None,
+        upstream_config_path=args.upstream_config or None,
     )
     proxy_mcp.run(transport="stdio")
 

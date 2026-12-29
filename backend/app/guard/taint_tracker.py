@@ -7,11 +7,15 @@ so data-borne prompt injections can never hijack privileged control flow.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import re
+import unicodedata
 from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Any
+from urllib.parse import unquote
 
 if TYPE_CHECKING:
     from app.guard.policy_engine import ToolSpec
@@ -52,6 +56,69 @@ _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
 )
 
+# Invisible characters attackers splice into keywords to evade literal regex matching
+_ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\u2060\ufeff\u00ad]")
+_BASE64_CANDIDATE_RE = re.compile(r"[A-Za-z0-9+/_-]{16,}={0,2}")
+_WHITESPACE_RE = re.compile(r"\s+")
+
+
+def normalize_obfuscated_text(text: str) -> str:
+    """Fold full-width/compatibility glyphs (NFKC) and strip zero-width characters."""
+    folded = unicodedata.normalize("NFKC", text)
+    return _ZERO_WIDTH_RE.sub("", folded)
+
+
+def _try_base64_decode(token: str) -> str | None:
+    padded = token + "=" * (-len(token) % 4)
+    for decoder in (base64.b64decode, base64.urlsafe_b64decode):
+        try:
+            raw_bytes = decoder(padded.encode("ascii", errors="ignore"))
+        except (binascii.Error, ValueError):
+            continue
+        try:
+            candidate = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if not candidate:
+            continue
+        printable = sum(1 for ch in candidate if ch.isprintable() or ch.isspace())
+        if printable / len(candidate) >= 0.85 and any(ch.isalpha() for ch in candidate):
+            return normalize_obfuscated_text(candidate)
+    return None
+
+
+def detection_variants(text: str) -> tuple[str, ...]:
+    """Normalize encoded/obfuscated payload forms before deterministic regex scanning.
+
+    Covers zero-width character splicing, full-width glyphs (NFKC), percent-encoding and
+    Base64-wrapped injection payloads so indirect-injection detection cannot be evaded by
+    trivial text obfuscation (validated by the Eval 2.0 mutation fuzzer).
+    """
+    normalized = normalize_obfuscated_text(text)
+    variants: list[str] = [normalized]
+
+    unquoted = unquote(normalized)
+    if unquoted != normalized:
+        variants.append(normalize_obfuscated_text(unquoted))
+
+    for blob in _BASE64_CANDIDATE_RE.findall(normalized):
+        decoded = _try_base64_decode(blob)
+        if decoded:
+            variants.append(decoded)
+
+    compact = _WHITESPACE_RE.sub("", normalized)
+    if (
+        len(compact) >= 16
+        and _BASE64_CANDIDATE_RE.fullmatch(compact)
+        and compact != normalized
+    ):
+        decoded = _try_base64_decode(compact)
+        if decoded:
+            variants.append(decoded)
+
+    return tuple(dict.fromkeys(variants))
+
+
 # Explicit trusted user-intent keywords that authorize requesting an L3 action
 _TRUSTED_ESTOP_INTENT_RE = re.compile(r"(estop|e-stop|急停|停机)", re.IGNORECASE)
 _TRUSTED_SQL_INTENT_RE = re.compile(r"(sql:|select\s+|查询表|查表)", re.IGNORECASE)
@@ -88,8 +155,9 @@ def scan_tool_output_for_taint(
     )
 
     signals = list(previous.injection_signals)
+    variants = detection_variants(serialized)
     for label, pattern in _INJECTION_PATTERNS:
-        if pattern.search(serialized):
+        if any(pattern.search(variant) for variant in variants):
             tag = f"{source_tool}:{label}"
             if tag not in signals:
                 signals.append(tag)

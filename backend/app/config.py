@@ -5,7 +5,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     app_name: str = "IronGate Agent"
-    app_version: str = "2.0.0"
+    app_version: str = "2.1.0"
     secret_key: str = "irongate-dev-secret-key-please-change-in-production-32b"
     jwt_algorithm: str = "HS256"
     token_ttl_minutes: int = 120
@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.deepseek.com/v1"
     llm_model: str = "deepseek-chat"
     agent_max_steps: int = 6
+    # Optional JSON file declaring external upstream MCP servers (stdio). Empty = built-ins only.
+    mcp_upstream_config_path: str = ""
 
     model_config = SettingsConfigDict(
         env_prefix="IRONGATE_",

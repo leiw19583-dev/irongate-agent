@@ -193,7 +193,7 @@ def test_otel_trace_rbac_isolation_and_cross_restart_durability(tmp_path: Path) 
 def test_web_console_v20_serves_waterfall_replay_and_health(tmp_path: Path) -> None:
     client = _make_client(tmp_path / "otel_ui.sqlite3")
     health = client.get("/health").json()
-    assert health["version"] == "2.0.0"
+    assert health["version"] == "2.1.0"
     assert health["otel_genai_tracing"] is True
 
     html = client.get("/").text

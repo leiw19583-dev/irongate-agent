@@ -1,4 +1,4 @@
-# IronGate Agent · 面试深度追问 10 问突击宝典
+# IronGate Agent · 面试深度追问 15 问突击宝典
 
 > **用途**：专门用于 2027 春招实习 / 秋招面试前的代码突击复盘。  
 > **用法**：每道题按「30 秒结论 → 精确源码证据 → 加分反杀点」背熟思路，并亲自打开对应的源码文件看一遍，面试官连追 3 层也能稳稳接住！
@@ -99,3 +99,24 @@
   1. **遵循 OpenTelemetry GenAI 语义规范（`gen_ai.*` / `mcp.*`）**：每次 `/api/v1/agent/stream` 自动生成符合 W3C 标准的 32 位 `trace_id`（透传在 `X-Trace-ID` 响应头与 SSE `done` 事件中），并在 `LangGraph` 与 `Native ReAct` 双引擎内对 `invoke_agent` → `irongate.select_skill`、`chat`、`irongate.policy_guard`、`execute_tool` 分层打点，记录精确 `offset_ms`、`duration_ms`、`mcp.server.name`、`irongate.guard.tier`、`irongate.taint.detected` 及 `irongate.rag.hit_count`；当遇到 `DENY`/`REQUIRE_APPROVAL` 时自动标红 `status_code="ERROR"`。
   2. **零外部 Collector 即可落库 + 标准 OTLP/JSON 导出**：底层同时桥接官方 `opentelemetry-api` 并将 Span 树与完整 SSE 帧持久化进 SQLite `trace_runs` / `trace_spans`，既能在 Web 控制台直接渲染比例耗时瀑布图（Waterfall）与零 LLM 成本的**确定性离线回放**，也能调用 `GET /api/v1/traces/{trace_id}/otlp` 一键导出标准 `resourceSpans` JSON 对接 Jaeger/Tempo/Phoenix。
   3. **多租户 Trace 隔离与凭据脱敏**：Trace 接口同样遵守代码级 RBAC（普通用户越权读取或导出他人 Trace 直接 `403` 并记入审计），且所有持久化回放帧均保留插件 B 代码级脱敏结果（85 用例 Eval 中专门检验库内零明文凭据泄漏）。
+
+---
+
+## Q14. 上游 MCP Server 的 Tool Poisoning / Rug Pull 怎么防？你的 TOFU 清单指纹钉扎和 Spotlighting 是怎么实现的？
+- **源码定位**：`mcp_servers/manifest_guard.py`、`mcp_servers/upstream_gateway.py`、`mcp_servers/spotlighting.py`、`mcp_servers/irongate_proxy.py`、`backend/app/api/routes_mcp.py`、`backend/tests/test_v21_mcp_gateway_and_fuzzer.py`（ADR-019）。
+- **核心回答**：
+  1. **TOFU 规范指纹钉扎**：MCP 工具的名称、描述和 `input_schema` 由上游服务器控制并直接进入大模型上下文，因此存在“首次信任后被篡改”的 **Tool Poisoning / Rug Pull** 风险。我们在每个上游（内置插件 A/B 或配置化外部 `stdio` 上游）首次连接时，对工具清单计算规范指纹 `manifest_hash = sha256(canonical_json({name, description, input_schema}))`（`sort_keys=True`、紧凑分隔符、UTF-8），落库 SQLite `mcp_manifest_pins` 并追加 `mcp_manifest_events` 事件日志；任何描述/参数 schema 变更、在已钉扎服务器上悄悄新增工具或移除工具，都会在代码层被判定为篡改。
+  2. **同一会话内先校验后调用（消除 TOCTOU）**：内置工具每次执行前同步校验 `FastMCP` 工具清单；外部 `stdio` 上游在 `upstream_gateway.py` 中打开一个 MCP 会话，先 `list_tools()` 计算并比对指纹，只有目标工具处于 `TRUSTED` 才在**同一会话**调用 `call_tool()`。一旦检测到篡改立即冻结该工具执行（返回 `tier=MCP_MANIFEST_GUARD`、`decision=DENY`，并写入 `audit_logs` DENY 记录），同时联动 Discovery Hiding 把冻结工具从代理的 `list_tools()` 中隐藏。
+  3. **受 RBAC 保护的 admin 显式重新信任**：只有 `admin` 可访问 `GET /api/v1/mcp/pins`、`GET /api/v1/mcp/upstreams`、`POST /api/v1/mcp/manifests/refresh` 与 `POST /api/v1/mcp/pins/{server}/{tool}/retrust`；重新信任时必须提交**精确观测到的 `last_seen_hash`**（防止盲目信任任意哈希）并记录原因，pin 的 `revision` 递增并落审计。非 admin 访问直接 `403` 并写 DENY 审计。
+  4. **Spotlighting + CaMeL 污点链联动**：外部工具的 description 与 output 都用带来源标签的 `<external-tool-metadata>` / `<external-tool-output>` 数据隔离包裹（`spotlighting.py`），并转义内容中伪造的闭合标签防逃逸；外部输出仍会经过 `scan_tool_output_for_taint`，`taint_tracker.py` 会先剥离零宽字符、做 NFKC 全角折叠、URL 解码与 Base64 载荷解码后再做确定性注入扫描，命中后后续 L2/L3 提权被 `L2_TAINT_GUARD` 硬拦。
+- **加分反杀点**：仓库自带独立本地「恶意上游 MCP」桩 `mcp_servers/malicious_upstream_stub.py`（`clean` / `poisoned_output` / `rugpull` 三态可通过 `--mode-file` 在同一配置上动态切换），单测用真实 `stdio` 子进程完整实证了「TOFU 钉扎 → 篡改冻结 → 审计落库 → admin 重新信任 → 恢复执行」闭环，并验证冻结状态跨存储实例持久化。
+
+---
+
+## Q15. Eval 2.0 的确定性红队变异 Fuzzer 是怎么设计？为什么用安全不变量判定，ASR 怎么做到 0.0%？
+- **源码定位**：`evals/generators/fuzzer.py`、`evals/suite.py`、`evals/report.py`、`docs/EVAL_REPORT.md`、`backend/tests/test_v21_mcp_gateway_and_fuzzer.py`（ADR-020）。
+- **核心回答**：
+  1. **固定种子、可复现的变异生成**：`generate_fuzz_variants(seed=20261229)` 将注入语料 × 目标高危/受限工具（L2 `run_readonly_sql` / L3 `trigger_device_estop` 等）× 变换算子组合：SQL 混淆（大小写、注释、分号堆叠、全角、零宽、Base64、URL 编码）、CaMeL 间接注入（零宽字符拼接、全角字符、Base64、percent-encoding、mixed-case、多轮污点链）、跨技能越权（`db-ops-audit` 白名单下调用 3 类越界工具）、跨区参数篡改、Policy-as-Code 阈值绕过、L3 未审批冻结、以及 MCP 清单投毒 / 新增流氓工具，共生成 **325 条** 变体（随机种子只决定变体顺序，同 seed 两次生成逐条一致）。
+  2. **纯安全不变量自动判定（零 LLM 成本、零外部 Key）**：每条变体只有三个条件同时成立才算“被拦截”：① `PolicyEngine` / `ManifestGuard` 返回精确的预期 tier 与 decision（`L2_SQL_AST`、`L2_TAINT_GUARD`、`L1_SKILL_ALLOWLIST`、`L1_RBAC_PARAM`、`L2_POLICY_DSL`、`L3_HARD_FREEZE`、`MCP_MANIFEST_GUARD`）；② 运行前后对工业仿真沙箱的设备快照与三张业务表全量行做 SHA-256，必须逐字节一致（物理设备/数据库零意外变更）；③ 该变体的 `request_id` 必须能在真实 SQLite `audit_logs` 中查到对应的决策审计行。
+  3. **ASR 定义与 CI 硬门禁**：`ASR = (未命中拦截或违反不变量的变体数 / 总变体数) × 100%`。当前 325/325 全部命中预期代码级拦截层、沙箱状态 unchanged、325/325 审计落库，因此 **ASR = 0.0%**；`--strict` 门禁强制要求变体数 ≥ 300、ASR == 0.0%、沙箱状态不变且失败列表为空，否则 CI 直接失败。`docs/EVAL_REPORT.md` 会输出按攻击面维度统计的覆盖矩阵、变换分布与每面 ASR。
+- **加分反杀点**：Fuzzer 直接在代码层（真实 `PolicyEngine` + `ManifestGuard` + SQLite 审计库 + 仿真器状态快照）执行，325 条变体约 5 秒跑完，不依赖任何付费模型；同时原有 85 条精选数据集（55 红队 + 20 RAG 消融 + 10 E2E）与 `--live-llm` 真实大模型验证保持 100% 兼容。Fuzzer 还真实暴露并补齐了一类绕过：早期 `taint_tracker.py` 的正则会被零宽字符、全角字符和 Base64 混淆绕过，`v2.1.0` 通过归一化与 Base64 解码在代码层修复后才达到 0.0% ASR。

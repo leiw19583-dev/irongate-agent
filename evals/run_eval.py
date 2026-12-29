@@ -1,4 +1,4 @@
-"""Automated 85-case Red-Team Security, Hybrid RAG, OTel & E2E Diagnosis Eval Runner.
+"""Automated Eval 2.0 Runner: 85 curated cases + 325 deterministic fuzzer variants.
 
 Usage:
     python evals/run_eval.py --write-report --strict
@@ -31,7 +31,9 @@ __all__ = [
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="IronGate 85-case Security & Accuracy Eval Gate")
+    parser = argparse.ArgumentParser(
+        description="IronGate Eval 2.0 Security & Accuracy Gate (85 curated + mutation fuzzer)"
+    )
     parser.add_argument(
         "--write-report",
         action="store_true",

@@ -1,7 +1,7 @@
 # IronGate Agent · 全 Agent 共同维护交接文档
 
 > **最后更新**：2026-12-29  
-> **当前版本**：`v2.0.0`（OpenTelemetry `gen_ai.*` 瀑布流可观测与离线回放 + CaMeL 污点追踪 + Policy-as-Code AST 沙箱 + 独立透明 MCP 防火墙代理 + 85 用例 Eval CI）  
+> **当前版本**：`v2.1.0`（MCP 安全网关 2.0：TOFU 工具清单指纹钉扎 + Tool Poisoning/Rug Pull 代码层冻结 + Spotlighting + 配置化外部 stdio 上游；Eval 2.0 确定性 325 变体红队 Fuzzer ASR 0.0%；OTel 瀑布流回放 + CaMeL 污点 + Policy-as-Code + 85 精选用例）  
 > **远程仓库**：https://github.com/leiw19583-dev/irongate-agent  
 > **本地路径**：`d:\claude测试\irongate-agent`（Python 3.11 虚拟环境位于 `backend\.venv`）
 
@@ -20,11 +20,12 @@
 | **`v1.0.0`** | Release & Showcase | ✅ 已发布 + CI 绿 | 修复直启路径、实机抓取 3 张 2x 高清 Web 控制台演示图嵌入双语首页 README、新增一键启动脚本（`scripts/start_local.ps1/.sh`）、`CHANGELOG.md`、`CONTRIBUTING.md` 及面试突击宝典 `docs/INTERVIEW_QA.md` |
 | **`v1.1.0`** | CaMeL Taint & Durable HITL | ✅ 已发布 + CI 绿 | CaMeL 风格外部数据污点追踪（`taint_tracker.py`、`L2_TAINT_GUARD`、SSE `event: taint`）、SQLite `l3_approvals` 持久化存储（仅存 `SHA-256(token)` 哈希，跨 3 次重启防重放实证）、标准多轮 OpenAI/DeepSeek Function Calling 协议升级、ADR-013/014 |
 | **`v1.2.0`** | Policy-as-Code & MCP Proxy | ✅ 已发布 + CI 绿 | 声明式 YAML 策略（`policies/default_policy.yaml`）+ 零 `eval()` 安全 Python AST 白名单求值器（`policy_dsl.py` 热加载）、`/api/v1/policies` 与 Dry-Run 模拟接口、独立透明 `stdio` MCP 防火墙代理（`mcp_servers/irongate_proxy.py`，按角色 Discovery Hiding + 审计）、Web 控制台污点与 Dry-Run 升级、75 用例 Eval 门禁 + 真实 `deepseek-chat` 4/4 端到端验证、ADR-015/016 |
-| **`v2.0.0`** | OTel GenAI Waterfall & Replay | ✅ 当前最新满配版 | OpenTelemetry `gen_ai.*` / `mcp.*` 语义 Span 追踪（`otel_tracer.py`，桥接 `opentelemetry-api` + SQLite `trace_runs`/`trace_spans` 持久化 + 标准 OTLP/JSON 导出）、双引擎全阶段耗时打点、RBAC 跨用户隔离 `/api/v1/traces` 接口、Web 控制台 **Trace Waterfall 瀑布图 + 零成本确定性离线回放**、85 用例红队与追踪评测 CI 门禁、ADR-017 与面试 Q13 |
+| **`v2.0.0`** | OTel GenAI Waterfall & Replay | ✅ 已发布 | OpenTelemetry `gen_ai.*` / `mcp.*` 语义 Span 追踪（`otel_tracer.py`，桥接 `opentelemetry-api` + SQLite `trace_runs`/`trace_spans` 持久化 + 标准 OTLP/JSON 导出）、双引擎全阶段耗时打点、RBAC 跨用户隔离 `/api/v1/traces` 接口、Web 控制台 **Trace Waterfall 瀑布图 + 零成本确定性离线回放**、85 用例红队与追踪评测 CI 门禁、ADR-017 与面试 Q13 |
+| **`v2.1.0`** | MCP Gateway 2.0 & Eval 2.0 Fuzzer | ✅ 本地完成待验收（未 push/tag） | MCP 安全网关 2.0（`manifest_guard.py` TOFU `sha256(name, description, input_schema)` SQLite 指纹钉扎、Tool Poisoning / Rug Pull 代码层冻结 + `audit_logs` DENY、admin RBAC 重新信任接口、`upstream_gateway.py` 配置化外部 stdio 上游先校验后调用、`spotlighting.py` 外部描述/输出来源隔离包裹、`malicious_upstream_stub.py` 本地恶意上游测试桩）、Eval 2.0 确定性 325 变体变异 Fuzzer（seed `20261229`、安全不变量判定、ASR 0.0% 覆盖矩阵）、污点检测抗混淆加固、83 项测试、ADR-019/020 与面试 Q14/Q15 |
 
 ---
 
-## 二、当前代码模块地图（截至 `v2.0.0`）
+## 二、当前代码模块地图（截至 `v2.1.0`）
 
 | 路径 | 职责 | 关键注意事项 |
 | :--- | :--- | :--- |
@@ -34,7 +35,13 @@
 | `backend/app/guard/sql_ast_guard.py` | `sqlglot` AST 只读 SQL 硬拦（L2） | 禁止多语句、禁止 DDL/DML/PRAGMA、敏感表黑名单、业务表白名单、自动补 `LIMIT 100` |
 | `backend/app/guard/approval_store.py` | L3 一次性审批令牌与防篡改/防重放存储 | 绑定 `SHA-256(tool_name, zone_scope, tool_args)` + TTL + `CONSUMED` 单次核销 |
 | `backend/app/guard/policy_engine.py` | 统一三档代码级拦截器（L1 RBAC/Skill → L2 CaMeL 污点/YAML DSL/SQL AST → L3 持久化 HITL） | 所有工具执行前必经此门禁并全量写入 `audit_logs` |
-| `backend/app/guard/taint_tracker.py` | CaMeL 数据来源污点追踪与间接注入检测（`L2_TAINT_GUARD`） | 外部工具输出自动打标 `UNTRUSTED_TOOL_OUTPUT`，阻断非用户授权的高危提权 |
+| `backend/app/guard/taint_tracker.py` | CaMeL 数据来源污点追踪与间接注入检测（`L2_TAINT_GUARD`）；抗混淆归一化（零宽剥离 / NFKC 全角折叠 / percent 与 Base64 载荷解码） | 外部工具输出自动打标 `UNTRUSTED_TOOL_OUTPUT`，阻断非用户授权的高危提权 |
+| `mcp_servers/manifest_guard.py` | TOFU 工具清单指纹钉扎（`sha256(canonical(name, description, input_schema))`）SQLite `mcp_manifest_pins` / `mcp_manifest_events`；Tool Poisoning / Rug Pull 冻结与 admin 显式重新信任（`retrust` 精确哈希校验 + revision 递增）及命令行 | 篡改 / 已钉扎服务器新增流氓工具 / 工具移除均触发 `MCP_MANIFEST_GUARD` 冻结并写 `audit_logs` DENY |
+| `mcp_servers/upstream_config.py` & `upstream_gateway.py` | 配置化外部 `stdio` 上游 MCP 接入（`--upstream-config` / `IRONGATE_MCP_UPSTREAM_CONFIG_PATH`，示例 `upstreams.example.json`）+ 同会话先 `list_tools` 校验指纹后 `call_tool` 防 TOCTOU | 外部工具风险等级仅来自本地配置；内置双 FastMCP 零配置保持可用；外部输出自动 Spotlighting 包裹 |
+| `mcp_servers/spotlighting.py` | 外部工具 description / output 的 `<external-tool-metadata>` / `<external-tool-output>` 来源隔离包裹与边界标签转义 | 与 Discovery Hiding 和 `L2_TAINT_GUARD` 联动 |
+| `mcp_servers/malicious_upstream_stub.py` | 本地合成「恶意上游 MCP」测试桩（`clean` / `poisoned_output` / `rugpull`，支持 `--mode-file` 动态切换） | 仅用于测试与红队演示，数据完全脱敏合成 |
+| `backend/app/api/routes_mcp.py` | 受 admin RBAC 保护的 `/api/v1/mcp/pins`、`/api/v1/mcp/upstreams`、`/api/v1/mcp/manifests/refresh`、`/api/v1/mcp/pins/{server}/{tool}/retrust` | 非 admin 返回 403 并记 DENY 审计；retrust 必须提交精确 `last_seen_hash` |
+| `evals/generators/fuzzer.py` | Eval 2.0 固定 seed `20261229` 确定性红队变异生成器（注入语料 × L2/L3 工具 × 混淆/组合变换）与安全不变量判定器 | 325 变体覆盖 10 攻击面；门禁要求 `total>=300`、`ASR==0.0%`、沙箱状态 unchanged、审计必落库 |
 | `backend/app/guard/policy_dsl.py` & `policies/default_policy.yaml` | 零 `eval()` 安全 Python AST 白名单策略引擎 + YAML 热加载 | 解析期直接拒绝 `ast.Call`/双下划线逃逸，支持 `/api/v1/policies/dry-run` 预演 |
 | `mcp_servers/irongate_proxy.py` | 独立透明 `stdio` MCP 安全代理网关 | 供 Claude Code / Cursor / Antigravity 直接挂载，支持按角色 Discovery Hiding + 统一拦截审计 |
 | `backend/app/core/mcp_adapter.py` | 官方 `FastMCP` 适配器 `MCPGuardedToolRegistry` | 把 L1/L2/L3 风险元数据绑定到 MCP 工具并统一解码 `FastMCP.call_tool` |
@@ -51,8 +58,8 @@
 | `mcp_servers/industrial_sandbox_mcp.py` & `ops_diagnostics_mcp.py` | 双独立 `FastMCP` 服务端（插件 A 6 工具 + 插件 B 2 工具） | 插件 B 内置代码级 `redact_secrets` 凭据脱敏，双 Server 均通过真实 `stdio` 跨进程握手测试 |
 | `frontend/` | `index.html`、`styles.css`、`app.js` 零构建 Web 控制台 | FastAPI 挂载在 `/` 与 `/static`，内置 5 个一键演练剧本、故障注入与 L3 审批闭环；SSE 解析具备分块/CRLF/异常帧容错 |
 | `backend/app/observability/otel_tracer.py` & `routes_traces.py` | OpenTelemetry `gen_ai.*` / `mcp.*` 语义 Span 追踪、SQLite 持久化、OTLP/JSON 导出与跨用户 RBAC 隔离 | 每次流式执行自动透传 `X-Trace-ID`，支持 Waterfall 耗时归因与零 LLM 成本离线回放；`finalize` 幂等并区分 `error`/`cancelled` |
-| `evals/` | `datasets/*.json`（85 用例）+ 模块化评测包（`common.py`、`red_team/*`、`rag_eval.py`、`e2e_eval.py`、`report.py`、`live_llm.py`、`suite.py`）+ 薄 CLI `run_eval.py`（含 `--live-llm`） | 每次 push 在 GitHub Actions 自动执行 `--strict`，输出 `docs/EVAL_REPORT.md`；新增 case 只需在 `evals/red_team/` 注册 handler |
-| `backend/tests/` | `test_v01` ~ `test_v20_otel_and_eval85.py` + `test_v21_engineering_hardening.py`（共 73 项） | 全部在 GitHub Actions CI 自动执行 |
+| `evals/` | `datasets/*.json`（85 条精选用例）+ `generators/fuzzer.py`（325 条确定性变异变体）+ 模块化评测包（`common.py`、`red_team/*`、`rag_eval.py`、`e2e_eval.py`、`report.py`、`live_llm.py`、`suite.py`）+ 薄 CLI `run_eval.py`（含 `--live-llm`） | 每次 push 在 GitHub Actions 自动执行 `--strict`，输出 `docs/EVAL_REPORT.md`（含覆盖矩阵与 ASR）；新增 case 只需在 `evals/red_team/` 注册 handler |
+| `backend/tests/` | `test_v01` ~ `test_v20_otel_and_eval85.py` + `test_v21_engineering_hardening.py` + `test_v21_mcp_gateway_and_fuzzer.py`（共 83 项） | 全部在 GitHub Actions CI 自动执行 |
 
 ---
 
@@ -88,3 +95,4 @@
 | 2026-12-27 | Antigravity | 发布 **`v1.2.0`**（YAML Policy-as-Code + 零 `eval()` 安全 AST 沙箱 + Dry-Run API + 独立透明 `stdio` MCP 防火墙代理含 Discovery Hiding + Web 控制台升级 + 75 用例 Eval + 真实 `deepseek-chat` 4/4 验证 + ADR-015/016） | `ruff` 0 错；`pytest` 50/50 零警告；75 用例 Eval 门禁全绿（红队 45/45 100%）；真实 `deepseek-chat` 4/4 PASS；GitHub Actions `5260a3c` 全绿 | 推进 `v2.0.0` OTel GenAI 瀑布流与 85 用例 Eval |
 | 2026-12-29 | Antigravity | 发布 **`v2.0.0`**（OpenTelemetry `gen_ai.*`/`mcp.*` 语义追踪器 + SQLite `trace_runs`/`trace_spans` 持久化 + OTLP/JSON 导出 + 跨用户 RBAC 隔离 + Web 控制台 Waterfall 瀑布图与离线回放 + 85 用例 Eval 门禁 + ADR-017/Q13） | `ruff` 0 错；`pytest` 55/55 零警告；85 用例 Eval 门禁全绿（红队与追踪 55/55 100%）；实机抓取 `demo_v20_otel_waterfall.png` | `v2.0.0` 全蓝图满配收官！作者主攻 Python/算法与 `INTERVIEW_QA.md` 13 问复盘 |
 | 2026-12-29 | Claude Code (DeepSeek V4.1 Flash) | 工程审计与高收益重构（不改版本号、**未 push/tag**）：抽离 `agent_runtime.py` 消除双引擎重复逻辑；`evals/run_eval.py` 按职责拆分为 `evals/` 模块化包；`sqlite_utils.py`（WAL + busy_timeout）与 L3 审批 `BEGIN IMMEDIATE` + 条件 UPDATE 行数校验防并发双花；`PolicyStore` 热加载容错保留上一版规则、`SkillLoader` 跳过坏文件保留旧版；SQL AST UNION 补 `LIMIT 100`；OTel `finalize` 幂等与 SSE `error`/`cancelled` 状态；`LLMClientError` 安全解析；前端 SSE 解析健壮性；新增 18 项回归测试与 ADR-018 | `ruff` 5 目录 0 错；`pytest -v` 73/73 零警告；85 用例 Eval 门禁全绿；`node --check frontend/app.js` 通过；本地提交（未 push/tag） | 待用户验收重构并拍板下一阶段创新方向后再统一推送发布 |
+| 2026-12-29 | Claude Code (DeepSeek V4.1 Flash) | 推进 **`v2.1.0`**（MCP 安全网关 2.0：`manifest_guard.py` TOFU 清单指纹 SQLite 钉扎 + Tool Poisoning/Rug Pull 代码层冻结 + admin RBAC 重新信任接口/CLI + `spotlighting.py` 来源隔离包裹 + `upstream_gateway.py` 配置化外部 stdio 上游与本地恶意上游测试桩；Eval 2.0 确定性 325 变体红队 Fuzzer（seed `20261229`，安全不变量判定，ASR 0.0%）+ `docs/EVAL_REPORT.md` 攻击面覆盖矩阵；`taint_tracker.py` 抗零宽/全角/Base64 混淆加固；版本/文档同步：`README*.md`、`CHANGELOG.md`、`ACCEPTANCE.md`、ADR-019/020、面试 Q14/Q15；**本地提交，未 push/tag**） | `ruff check app tests ../sandboxes ../mcp_servers ../evals` 0 错；`pytest -v` 83/83 零警告（92.97s）；`evals/run_eval.py --write-report --strict` 门禁全绿（85 精选全过 + 325/325 Fuzzer 变体拦截 ASR 0.0%，沙箱状态 unchanged，审计 325/325 落库） | 待用户验收并确认一次性 `git push` 本地全部提交、打 `v2.1.0` Tag 与发布 GitHub Release |

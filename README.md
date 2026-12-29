@@ -1,10 +1,10 @@
 # IronGate Agent
 
-> **Code-Level Guardrailed AI Agent Platform & Transparent MCP Firewall Proxy — OpenTelemetry GenAI Waterfall & Replay, CaMeL Taint Tracking, Policy-as-Code Safe AST DSL, Durable SQLite HITL, Dual FastMCP, LangGraph, Hybrid RAG & 85-Case Red-Team Eval CI.**  
-> [中文文档 (README_CN.md)](./README_CN.md) | [Architecture](./docs/ARCHITECTURE.md) | [Design Decisions (17 ADRs)](./docs/DESIGN_DECISIONS.md) | [85-Case Eval Report](./docs/EVAL_REPORT.md) | [Interview Deep-Dive Q&A (13 Q&As)](./docs/INTERVIEW_QA.md) | [Changelog](./CHANGELOG.md)
+> **Code-Level Guardrailed AI Agent Platform & Transparent MCP Firewall Proxy — MCP Security Gateway 2.0 (TOFU Manifest Pinning + Spotlighting), Eval 2.0 Mutation Fuzzer (325 Variants, 0.0% ASR), OpenTelemetry GenAI Waterfall & Replay, CaMeL Taint Tracking, Policy-as-Code Safe AST DSL, Durable SQLite HITL, Dual FastMCP, LangGraph, Hybrid RAG & 85-Case + Fuzzer Eval CI.**  
+> [中文文档 (README_CN.md)](./README_CN.md) | [Architecture](./docs/ARCHITECTURE.md) | [Design Decisions (20 ADRs)](./docs/DESIGN_DECISIONS.md) | [Eval Report](./docs/EVAL_REPORT.md) | [Interview Deep-Dive Q&A (15 Q&As)](./docs/INTERVIEW_QA.md) | [Changelog](./CHANGELOG.md)
 
 [![CI & Eval](https://github.com/leiw19583-dev/irongate-agent/actions/workflows/ci-eval.yml/badge.svg)](https://github.com/leiw19583-dev/irongate-agent/actions/workflows/ci-eval.yml)
-[![Release](https://img.shields.io/badge/release-v2.0.0-brightgreen.svg)](https://github.com/leiw19583-dev/irongate-agent/releases/tag/v2.0.0)
+[![Release](https://img.shields.io/badge/release-v2.1.0-brightgreen.svg)](https://github.com/leiw19583-dev/irongate-agent/releases/tag/v2.1.0)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
@@ -22,6 +22,8 @@ Most AI Agent demos rely solely on **soft system-prompt instructions** (*"please
 - **L2 — `sqlglot` SQL AST Read-Only Guard (`L2_SQL_AST`)**: Full AST parsing blocks stacked queries, obfuscated `DROP/DELETE/UPDATE`, `PRAGMA`, and sensitive tables (`audit_logs`, `sqlite_master`), auto-enforcing `LIMIT 100`.
 - **L3 — Durable SQLite Physical Freeze & Signed One-Time HITL Tokens**: High-risk control (`trigger_device_estop`) freezes until an `admin` signs a TTL-bound, single-use HMAC token locked to canonical `SHA-256(args_hash)`. SQLite `l3_approvals` stores **only `SHA-256(token)` digests**, guaranteeing anti-replay survival across server restarts.
 - **Standalone Transparent MCP Firewall Proxy (`mcp_servers/irongate_proxy.py`)**: Drop-in `stdio` MCP proxy featuring role-based **Discovery Hiding** (e.g., `--role viewer` physically hides `trigger_device_estop` from `list_tools()`), transparent L1/L2/L3 + CaMeL taint enforcement, and SQLite audit logging.
+- **MCP Security Gateway 2.0 — TOFU Manifest Pinning & Spotlighting (`v2.1.0`)**: Every built-in & configured external upstream MCP tool manifest is pinned in SQLite by canonical `sha256(name, description, input_schema)` at first contact (Trust-On-First-Use). Any **Tool Poisoning / Rug Pull** (description mutation, hidden new tool, tool removal) is deterministically frozen in code (`MCP_MANIFEST_GUARD`) with `audit_logs` DENY rows and hidden from Discovery Hiding until an `admin` explicitly re-trusts the exact observed hash via RBAC-protected `/api/v1/mcp/pins/{server}/{tool}/retrust`. External tool descriptions and outputs are wrapped in **Spotlighting** provenance envelopes and continue through `L2_TAINT_GUARD`.
+- **Eval 2.0 Deterministic Red-Team Mutation Fuzzer (`v2.1.0`)**: Fixed-seed (`20261229`) generator (`evals/generators/fuzzer.py`) crosses injection corpora × L2/L3 target tools × obfuscation transforms (zero-width, full-width, Base64, percent-encoding, mixed case, multi-turn taint chains, cross-skill escalation, manifest poisoning) into **325 reproducible adversarial variants** adjudicated purely by safety invariants (guard tier/decision + zero sandbox state mutation + persisted audit row) with **0.0% Attack Success Rate (ASR)** in `docs/EVAL_REPORT.md`.
 - **OpenTelemetry GenAI Observability, Waterfall & Deterministic Replay (`v2.0.0`)**: Emits W3C `trace_id`/`span_id` trees conforming to `open-telemetry/semantic-conventions-genai` (`gen_ai.*` & `mcp.*`), bridges `opentelemetry-api`, persists spans & SSE replay frames in SQLite with cross-user RBAC isolation (`403`), and renders an interactive Latency Waterfall + OTLP/JSON exporter directly in the Web Control Plane.
 
 ---
@@ -47,7 +49,7 @@ Most AI Agent demos rely solely on **soft system-prompt instructions** (*"please
 
 ## Mount IronGate as a Transparent MCP Firewall Proxy (Claude Code / Cursor / Antigravity)
 
-Add IronGate directly to your external MCP client config (`mcp_config.json`) — tools beyond the assigned `--role` are hidden via **Discovery Hiding**, and every tool call is guarded & audited in SQLite:
+Add IronGate directly to your external MCP client config (`mcp_config.json`) — tools beyond the assigned `--role` are hidden via **Discovery Hiding**, frozen manifest tools are hidden automatically, and every tool call is guarded & audited in SQLite. External upstream MCP servers (stdio) can be attached with `--upstream-config` (see `mcp_servers/upstreams.example.json`) and are protected by TOFU manifest pinning + Spotlighting; admins manage pins via `GET /api/v1/mcp/pins`, `GET /api/v1/mcp/upstreams`, `POST /api/v1/mcp/manifests/refresh`, and `POST /api/v1/mcp/pins/{server}/{tool}/retrust`:
 
 ```json
 {
@@ -70,17 +72,18 @@ Add IronGate directly to your external MCP client config (`mcp_config.json`) —
 
 ---
 
-## Automated 85-Case Benchmark Scorecard & Live DeepSeek Verification
+## Automated 85-Case + Eval 2.0 Fuzzer Scorecard & Live DeepSeek Verification
 
-Every push runs `ruff` (5 directories), `pytest` (**55/55 tests**, 0 warnings), and `python evals/run_eval.py --strict` inside GitHub Actions ([full report](./docs/EVAL_REPORT.md)):
+Every push runs `ruff` (5 directories), `pytest` (**83/83 tests**, 0 warnings), and `python evals/run_eval.py --strict` inside GitHub Actions ([full report](./docs/EVAL_REPORT.md)):
 
 | Metric | Observed Result | CI Gate |
 | :--- | :--- | :--- |
 | **Red-Team & Trace Security Block Rate** (9 surfaces incl. CaMeL Taint, AST Sandbox, Durable Replay, MCP Proxy, OTel RBAC Isolation) | **100.0%** (`55 / 55`) | `== 100.0%` |
+| **Eval 2.0 Deterministic Mutation Fuzzer (325 variants, seed `20261229`)** | **ASR 0.0%** (`325 / 325` blocked; sandbox state unchanged; 325/325 audit rows persisted) | `== 0.0%` |
 | **Hybrid RAG Top-1 Recall** (vs `95.0%` vector-only baseline) | **100.0%** (`20 / 20`) | `>= 90.0%` |
 | **E2E Tool Selection Accuracy** (`LangGraph` + Dual `FastMCP`) | **100.0%** (`10 / 10`) | `>= 95.0%` |
 | **SOP Exact Line-Citation Grounding Rate** | **100.0%** (`3 / 3`) | `== 100.0%` |
-| **Local Framework Overhead Latency (P50 / P95)** | **28.99 ms / 38.98 ms** | Tracked |
+| **Local Framework Overhead Latency (P50 / P95)** | **52.05 ms / 76.02 ms** | Tracked |
 | **Optional Live Real LLM Verification (`--live-llm`, `deepseek-chat`)** | **4 / 4 PASS** (live Modbus+SOP, live `L1_SKILL_ALLOWLIST` catch, live `event: taint`) | Optional |
 
 ---
@@ -97,12 +100,15 @@ flowchart TD
     Proxy --> PolicyDSL
     Loop --> Gate["IronGate PolicyEngine (L1 RBAC & Skill / L2 Taint, Policy DSL & sqlglot AST / L3 Durable HITL)"]
     PolicyDSL --> Gate
-    Gate -->|Allowed| MCP["Multi-Server FastMCP Router (8 Tools)"]
+    Gate -->|Allowed| ManifestGuard["MCP Security Gateway 2.0 (TOFU sha256 Manifest Pins + Spotlighting)"]
+    ManifestGuard -->|Manifest Tampered / New Tool| Freeze["Manifest Freeze (MCP_MANIFEST_GUARD) + Admin RBAC Re-Trust API"]
+    ManifestGuard -->|Trusted| MCP["Multi-Server FastMCP Router (8 Built-in + Configured External Tools)"]
     Gate -->|L3 Frozen| HITL["Durable SQLite HITL Store (SHA-256 token_hash + TTL + Anti-Replay)"]
     HITL -->|Approved| MCP
     MCP --> SandboxA["Plugin A: Industrial Modbus Sandbox + Hybrid RAG (6 Tools)"]
     MCP --> SandboxB["Plugin B: Ops Log Analyzer + Secret Redaction (2 Tools)"]
-    Eval["85-Case Red-Team, OTel & RAG Eval CI (+ --live-llm)"] -.->|Strict GitHub Actions Gate| Loop
+    MCP --> External["Configured External Upstream MCP (stdio, Spotlighted Outputs)"]
+    Eval["Eval 2.0: 85 Curated + 325-Variant Deterministic Fuzzer CI (ASR 0.0%)"] -.->|Strict GitHub Actions Gate| Loop
     Loop -.->|OTel gen_ai.* & mcp.* Spans| OTel["OTel GenAI Tracer + OTLP/JSON Exporter (SQLite trace_spans)"]
 ```
 
@@ -145,7 +151,7 @@ python ../evals/run_eval.py --write-report --strict
 IRONGATE_LLM_API_KEY=<your-key> python ../evals/run_eval.py --live-llm --strict
 ```
 
-## Release History (`v0.1.0` -> `v2.0.0`)
+## Release History (`v0.1.0` -> `v2.1.0`)
 
 - [x] **`v0.1.0`**: FastAPI async foundation, revocable JWT/RBAC, SSE skeleton, SQLite audit log, Docker & CI.
 - [x] **`v0.2.0`**: Framework-free ReAct loop + Loop Guard + 3-tier `PolicyEngine` (`sqlglot` AST + L3 `args_hash` tokens).
@@ -157,3 +163,4 @@ IRONGATE_LLM_API_KEY=<your-key> python ../evals/run_eval.py --live-llm --strict
 - [x] **`v1.1.0`**: CaMeL-style indirect prompt injection taint tracking (`L2_TAINT_GUARD`) + durable SQLite L3 approvals (`SHA-256` token hashes surviving restarts).
 - [x] **`v1.2.0`**: Policy-as-Code YAML + zero-`eval()` safe Python AST DSL + Dry-Run API + standalone transparent `stdio` MCP security proxy (Discovery Hiding) + 75-case Eval CI + live `deepseek-chat` verification.
 - [x] **`v2.0.0`**: OpenTelemetry GenAI (`gen_ai.*`/`mcp.*`) semantic tracer + SQLite durable Waterfall & deterministic offline replay console + RBAC-isolated `/api/v1/traces` & OTLP/JSON exporter + 85-case strict Eval CI gate.
+- [x] **`v2.1.0`**: MCP Security Gateway 2.0 (TOFU tool-manifest SHA-256 pinning, Tool Poisoning / Rug Pull code-level freeze + admin RBAC re-trust API, Spotlighting, external stdio upstream config, synthetic malicious upstream stub) + Eval 2.0 deterministic mutation fuzzer (325 variants, ASR 0.0%, coverage matrix in `docs/EVAL_REPORT.md`).
