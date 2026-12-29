@@ -12,7 +12,7 @@
       <span class="brand-badge">IG</span>
       <div>
         <h1>IronGate Agent Control Plane</h1>
-        <p class="subtitle">v1.2.0 · CaMeL Taint Guard · Policy-as-Code AST DSL · Durable HITL · FastMCP Proxy</p>
+        <p class="subtitle">v2.0.0 · OTel GenAI Waterfall · CaMeL Taint · Policy-as-Code AST · Durable HITL · FastMCP Proxy</p>
       </div>
     </div>
     <div class="auth-bar">
@@ -88,14 +88,48 @@
       <div id="fault-status" class="status-note">提示：Operator/Admin 权限可实时改变沙箱设备点位。</div>
     </section>
 
-    <!-- Center Column: Live SSE Execution & Guardrail Trace -->
+    <!-- Center Column: Live SSE Execution & OTel Trace Waterfall / Replay -->
     <section class="panel timeline-panel">
       <div class="panel-header">
-        <h2>2. 实时 Agentic Loop 与代码级拦截轨迹</h2>
-        <span id="stream-state" class="pill pill-muted">空闲</span>
+        <div class="tab-bar">
+          <button id="tab-live" class="tab-btn active" onclick="switchCenterTab('live')">2. 实时 SSE 轨迹</button>
+          <button id="tab-traces" class="tab-btn" onclick="switchCenterTab('traces')">OTel Trace 瀑布流 &amp; 回放</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button id="btn-open-latest-trace" class="btn btn-sm btn-accent hidden" onclick="openLatestTraceWaterfall()">查看本次瀑布流</button>
+          <span id="stream-state" class="pill pill-muted">空闲</span>
+        </div>
       </div>
-      <div id="timeline" class="timeline">
+
+      <div id="view-live" class="timeline">
         <div class="empty-hint">点击右上角登录（推荐 Operator），然后选择左侧演练剧本即可实时观察 SSE 轨迹。</div>
+      </div>
+
+      <div id="view-traces" class="traces-view hidden">
+        <div class="trace-toolbar">
+          <span class="trace-hint">SQLite 持久化 Trace（遵循 OpenTelemetry <code>gen_ai.*</code> &amp; <code>mcp.*</code> 语义规范）</span>
+          <button class="btn btn-sm" onclick="refreshTraces()">刷新历史 Trace</button>
+        </div>
+        <div id="trace-list" class="trace-list">
+          <div class="empty-hint">登录后执行任意演练剧本，或点击「刷新历史 Trace」查看持久化执行记录。</div>
+        </div>
+        <div id="waterfall-panel" class="waterfall-panel hidden">
+          <div class="waterfall-header">
+            <div>
+              <strong id="wf-title">Trace Waterfall</strong>
+              <div id="wf-meta" class="wf-meta"></div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-sm btn-green" onclick="replaySelectedTrace()">离线回放到轨迹面板</button>
+              <button class="btn btn-sm btn-admin" onclick="downloadSelectedOtlp()">导出 OTLP JSON</button>
+            </div>
+          </div>
+          <div id="waterfall-bars" class="waterfall-bars"></div>
+          <div class="span-inspector-wrap">
+            <div class="wf-meta">Span OpenTelemetry 语义属性（点击上方任意 Span 行切换）</div>
+            <pre id="span-inspector" class="dryrun-output">点击任意 Span 查看完整 gen_ai.* / mcp.* / irongate.* 属性。</pre>
+          </div>
+        </div>
       </div>
     </section>
 

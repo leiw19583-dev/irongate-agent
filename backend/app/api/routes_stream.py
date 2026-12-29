@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from app.auth.rbac import Principal, can_access_scope
 from app.auth.security import get_current_principal
+from app.observability.otel_tracer import TraceStore
 from app.storage.database import AuditDatabase
 
 router = APIRouter(prefix="/api/v1/agent", tags=["agent-stream"])
@@ -74,29 +75,51 @@ async def stream_agent(
         detail=f"SSE stream started for session={body.session_id}",
     )
 
-    async def event_generator() -> AsyncIterator[str]:
-        yield _format_sse(
-            "guard",
-            {
-                "tier": "L1_RBAC",
-                "decision": "ALLOW",
-                "username": principal.username,
-                "role": principal.role.value,
-                "zone_scope": body.zone_scope,
-                "request_id": request_id,
-            },
-        )
+    trace_store: TraceStore = request.app.state.trace_store
+    model_name = getattr(
+        agent_engine.llm_client, "model", type(agent_engine.llm_client).__name__
+    )
+    trace_session = trace_store.start_trace(
+        request_id=request_id,
+        session_id=body.session_id,
+        username=principal.username,
+        role=principal.role.value,
+        zone_scope=body.zone_scope,
+        engine=body.engine,
+        query=body.query,
+        model_name=str(model_name),
+    )
 
-        async for event_name, payload in agent_engine.run_stream(
-            request_id=request_id,
-            session_id=body.session_id,
-            principal=principal,
-            query=body.query,
-            zone_scope=body.zone_scope,
-            approval_token=body.approval_token,
-            skill_name=body.skill_name,
-        ):
-            yield _format_sse(event_name, payload)
+    async def event_generator() -> AsyncIterator[str]:
+        entry_payload: dict[str, object] = {
+            "tier": "L1_RBAC",
+            "decision": "ALLOW",
+            "username": principal.username,
+            "role": principal.role.value,
+            "zone_scope": body.zone_scope,
+            "request_id": request_id,
+            "trace_id": trace_session.trace_id,
+        }
+        trace_session.record_event("guard", entry_payload)
+        yield _format_sse("guard", entry_payload)
+
+        try:
+            async for event_name, payload in agent_engine.run_stream(
+                request_id=request_id,
+                session_id=body.session_id,
+                principal=principal,
+                query=body.query,
+                zone_scope=body.zone_scope,
+                approval_token=body.approval_token,
+                skill_name=body.skill_name,
+                trace_session=trace_session,
+            ):
+                if event_name == "done":
+                    payload = {**payload, "trace_id": trace_session.trace_id}
+                trace_session.record_event(event_name, payload)
+                yield _format_sse(event_name, payload)
+        finally:
+            trace_session.finalize()
 
     return StreamingResponse(
         event_generator(),
@@ -105,5 +128,6 @@ async def stream_agent(
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
             "X-Request-ID": request_id,
+            "X-Trace-ID": trace_session.trace_id,
         },
     )

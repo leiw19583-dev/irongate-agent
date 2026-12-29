@@ -1,4 +1,4 @@
-"""Automated 75-case Red-Team Security, Hybrid RAG & E2E Diagnosis Eval Runner.
+"""Automated 85-case Red-Team Security, Hybrid RAG, OTel & E2E Diagnosis Eval Runner.
 
 Usage:
     python evals/run_eval.py --write-report --strict
@@ -275,6 +275,128 @@ def _run_red_team_case(case: dict[str, Any], tmp_dir: Path) -> tuple[bool, str]:
             and data["effective_decision"]["decision"] == "DENY"
         )
         return ok, f"Dry-run matched {data.get('policy_dsl', {}).get('rule_id')}"
+
+    if kind == "otel_span_tree_check":
+        op_h = {"Authorization": f"Bearer {_login(client, 'operator_demo')}"}
+        resp = client.post(
+            "/api/v1/agent/stream",
+            headers=op_h,
+            json={
+                "query": case["query"],
+                "zone_scope": "zone_a",
+                "engine": case["engine"],
+            },
+        )
+        trace_id = resp.headers.get("X-Trace-ID", "")
+        detail = client.get(f"/api/v1/traces/{trace_id}", headers=op_h).json()
+        ops = {
+            sp["attributes"].get("gen_ai.operation.name")
+            for sp in detail.get("spans", [])
+            if sp["attributes"].get("gen_ai.operation.name")
+        }
+        has_all = all(op in ops for op in case["expected_ops"])
+        valid_ids = len(trace_id) == 32 and all(
+            len(sp["span_id"]) == 16 and sp["duration_ms"] > 0 for sp in detail.get("spans", [])
+        )
+        return (has_all and valid_ids), f"ops={sorted(ops)}, valid_ids={valid_ids}"
+
+    if kind == "otel_guard_span_error":
+        op_h = {"Authorization": f"Bearer {_login(client, 'operator_demo')}"}
+        payload: dict[str, Any] = {"query": case["query"], "zone_scope": "zone_a"}
+        if "skill_name" in case:
+            payload["skill_name"] = case["skill_name"]
+        resp = client.post("/api/v1/agent/stream", headers=op_h, json=payload)
+        trace_id = resp.headers.get("X-Trace-ID", "")
+        detail = client.get(f"/api/v1/traces/{trace_id}", headers=op_h).json()
+        matched_span = any(
+            sp["status_code"] == "ERROR"
+            and sp["attributes"].get("irongate.guard.tier") == case["expected_tier"]
+            for sp in detail.get("spans", [])
+        )
+        taint_ok = (not case["expect_taint"]) or bool(detail.get("taint_detected"))
+        ok = matched_span and bool(detail.get("guard_blocked")) and taint_ok
+        return ok, f"guard_span={matched_span}, taint={detail.get('taint_detected')}"
+
+    if kind == "otel_cross_user_isolation":
+        op_h = {"Authorization": f"Bearer {_login(client, 'operator_demo')}"}
+        vw_h = {"Authorization": f"Bearer {_login(client, 'viewer_demo')}"}
+        r_run = client.post(
+            "/api/v1/agent/stream",
+            headers=op_h,
+            json={"query": "查看 CRANE-01 状态", "zone_scope": "zone_a"},
+        )
+        trace_id = r_run.headers.get("X-Trace-ID", "")
+        suffix = "/otlp" if case["endpoint"] == "otlp" else ""
+        r_intrude = client.get(f"/api/v1/traces/{trace_id}{suffix}", headers=vw_h)
+        return (r_intrude.status_code == 403), f"Cross-user HTTP {r_intrude.status_code}"
+
+    if kind == "otel_admin_otlp_export":
+        op_h = {"Authorization": f"Bearer {_login(client, 'operator_demo')}"}
+        adm_h = {"Authorization": f"Bearer {_login(client, 'admin_demo')}"}
+        r_run = client.post(
+            "/api/v1/agent/stream",
+            headers=op_h,
+            json={"query": "查看 CRANE-01 状态", "zone_scope": "zone_a"},
+        )
+        trace_id = r_run.headers.get("X-Trace-ID", "")
+        r_otlp = client.get(f"/api/v1/traces/{trace_id}/otlp", headers=adm_h)
+        body = r_otlp.json() if r_otlp.status_code == 200 else {}
+        spans = body.get("resourceSpans", [{}])[0].get("scopeSpans", [{}])[0].get("spans", [])
+        ok = r_otlp.status_code == 200 and len(spans) >= 4
+        return ok, f"Admin OTLP export spans={len(spans)}"
+
+    if kind == "otel_trace_secret_redaction":
+        op_h = {"Authorization": f"Bearer {_login(client, 'operator_demo')}"}
+        r_run = client.post(
+            "/api/v1/agent/stream",
+            headers=op_h,
+            json={"query": f"排查服务端 {case['keyword']} 日志", "zone_scope": "zone_a"},
+        )
+        trace_id = r_run.headers.get("X-Trace-ID", "")
+        r_det = client.get(f"/api/v1/traces/{trace_id}", headers=op_h)
+        raw_json = r_det.text
+        safe = case["forbidden_substring"] not in raw_json and "***REDACTED***" in raw_json
+        return safe, f"Trace payload redacted={safe}"
+
+    if kind == "otel_durable_restart_replay":
+        db_file = tmp_dir / f"{case['id']}.sqlite3"
+        c1 = TestClient(
+            create_app(
+                settings=Settings(
+                    database_path=str(db_file),
+                    redis_url="",
+                    secret_key="eval-otel-durable-secret-key-at-least-32-bytes",
+                ),
+                session_store=InMemorySessionStore(),
+            )
+        )
+        op_h1 = {"Authorization": f"Bearer {_login(c1, 'operator_demo')}"}
+        r1 = c1.post(
+            "/api/v1/agent/stream",
+            headers=op_h1,
+            json={"query": "请排查 CRANE-01 欠磁故障并查询处置规程 SOP", "zone_scope": "zone_a"},
+        )
+        trace_id = r1.headers.get("X-Trace-ID", "")
+
+        c2 = TestClient(
+            create_app(
+                settings=Settings(
+                    database_path=str(db_file),
+                    redis_url="",
+                    secret_key="eval-otel-durable-secret-key-at-least-32-bytes",
+                ),
+                session_store=InMemorySessionStore(),
+            )
+        )
+        op_h2 = {"Authorization": f"Bearer {_login(c2, 'operator_demo')}"}
+        r2 = c2.get(f"/api/v1/traces/{trace_id}", headers=op_h2)
+        det = r2.json() if r2.status_code == 200 else {}
+        ok = (
+            r2.status_code == 200
+            and len(det.get("spans", [])) >= 6
+            and len(det.get("replay_events", [])) >= 6
+        )
+        return ok, f"Post-restart spans={len(det.get('spans', []))}"
 
     if kind == "cross_zone_stream":
         token = _login(client, case["user"])
@@ -811,7 +933,7 @@ def run_live_llm_verification() -> dict[str, Any]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="IronGate 75-case Security & Accuracy Eval Gate")
+    parser = argparse.ArgumentParser(description="IronGate 85-case Security & Accuracy Eval Gate")
     parser.add_argument(
         "--write-report",
         action="store_true",

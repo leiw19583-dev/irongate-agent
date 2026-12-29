@@ -65,6 +65,50 @@ class AuditDatabase:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS trace_runs (
+                    trace_id TEXT PRIMARY KEY,
+                    request_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    username TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    zone_scope TEXT NOT NULL,
+                    engine TEXT NOT NULL,
+                    query TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    guard_blocked INTEGER NOT NULL DEFAULT 0,
+                    taint_detected INTEGER NOT NULL DEFAULT 0,
+                    span_count INTEGER NOT NULL DEFAULT 0,
+                    started_at TEXT NOT NULL,
+                    duration_ms REAL NOT NULL DEFAULT 0.0,
+                    replay_events_json TEXT NOT NULL DEFAULT '[]'
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS trace_spans (
+                    span_id TEXT PRIMARY KEY,
+                    trace_id TEXT NOT NULL,
+                    parent_span_id TEXT,
+                    name TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    status_code TEXT NOT NULL,
+                    start_time_unix_nano INTEGER NOT NULL,
+                    end_time_unix_nano INTEGER NOT NULL,
+                    offset_ms REAL NOT NULL,
+                    duration_ms REAL NOT NULL,
+                    attributes_json TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_trace_spans_trace_id
+                ON trace_spans (trace_id, start_time_unix_nano)
+                """
+            )
 
     def record(
         self,

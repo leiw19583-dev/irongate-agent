@@ -23,6 +23,7 @@ from app.api.routes_knowledge import router as knowledge_router  # noqa: E402
 from app.api.routes_policy import router as policy_router  # noqa: E402
 from app.api.routes_sandbox import router as sandbox_router  # noqa: E402
 from app.api.routes_stream import router as stream_router  # noqa: E402
+from app.api.routes_traces import router as traces_router  # noqa: E402
 from app.auth.rbac import build_demo_users  # noqa: E402
 from app.config import Settings  # noqa: E402
 from app.core.graph_agent import LangGraphAgentEngine  # noqa: E402
@@ -38,6 +39,7 @@ from app.guard.approval_store import ApprovalStore  # noqa: E402
 from app.guard.policy_dsl import PolicyStore  # noqa: E402
 from app.guard.policy_engine import PolicyEngine  # noqa: E402
 from app.guard.sql_ast_guard import SQLASTGuard  # noqa: E402
+from app.observability.otel_tracer import TraceStore  # noqa: E402
 from app.storage.database import AuditDatabase  # noqa: E402
 from app.storage.session_store import (  # noqa: E402
     InMemorySessionStore,
@@ -73,11 +75,15 @@ def create_app(
     app = FastAPI(
         title=cfg.app_name,
         version=cfg.app_version,
-        description="Code-Level Guardrailed AI Agent Platform (v1.2.0 Policy-as-Code & MCP Proxy)",
+        description=(
+            "Code-Level Guardrailed AI Agent Platform "
+            "(v2.0.0 OTel GenAI Waterfall, CaMeL Taint, Policy-as-Code & MCP Proxy)"
+        ),
     )
 
     repo_root = Path(__file__).resolve().parents[2]
     audit_db = AuditDatabase(cfg.database_path)
+    trace_store = TraceStore(cfg.database_path, service_version=cfg.app_version)
     active_session_store = session_store or _build_session_store(cfg)
     sql_guard = SQLASTGuard()
     approval_store = ApprovalStore(
@@ -113,6 +119,7 @@ def create_app(
     app.state.settings = cfg
     app.state.demo_users = build_demo_users()
     app.state.audit_db = audit_db
+    app.state.trace_store = trace_store
     app.state.session_store = active_session_store
     app.state.sql_guard = sql_guard
     app.state.approval_store = approval_store
@@ -151,6 +158,7 @@ def create_app(
             "default_engine": "langgraph",
             "mcp_servers": tool_registry.list_servers(),
             "policy_rules_loaded": len(policy_store.list_rules(auto_reload=False)),
+            "otel_genai_tracing": True,
         }
 
     app.include_router(auth_router)
@@ -159,6 +167,7 @@ def create_app(
     app.include_router(sandbox_router)
     app.include_router(knowledge_router)
     app.include_router(stream_router)
+    app.include_router(traces_router)
 
     frontend_dir = repo_root / "frontend"
     if frontend_dir.exists():

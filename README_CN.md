@@ -1,10 +1,10 @@
 # IronGate Agent（铁闸）
 
-> **将安全审批硬拦下沉到 Python 代码层的开源 AI Agent 平台 & 独立透明 MCP 防火墙代理（CaMeL 间接注入污点追踪 + Policy-as-Code 安全 AST 沙箱 + SQLite 持久化 HITL + 双 FastMCP + LangGraph + 混合检索 RAG + 75 用例红队 Eval CI）**  
-> [English README](./README.md) | [系统架构](./docs/ARCHITECTURE.md) | [架构决策记录 (16 ADRs)](./docs/DESIGN_DECISIONS.md) | [75 用例评测报表](./docs/EVAL_REPORT.md) | [面试 12 问突击宝典](./docs/INTERVIEW_QA.md) | [更新日志](./CHANGELOG.md)
+> **将安全审批硬拦下沉到 Python 代码层的开源 AI Agent 平台 & 独立透明 MCP 防火墙代理（OpenTelemetry GenAI 瀑布流回放 + CaMeL 间接注入污点追踪 + Policy-as-Code 安全 AST 沙箱 + SQLite 持久化 HITL + 双 FastMCP + LangGraph + 混合检索 RAG + 85 用例红队 Eval CI）**  
+> [English README](./README.md) | [系统架构](./docs/ARCHITECTURE.md) | [架构决策记录 (17 ADRs)](./docs/DESIGN_DECISIONS.md) | [85 用例评测报表](./docs/EVAL_REPORT.md) | [面试 13 问突击宝典](./docs/INTERVIEW_QA.md) | [更新日志](./CHANGELOG.md)
 
 [![CI & Eval](https://github.com/leiw19583-dev/irongate-agent/actions/workflows/ci-eval.yml/badge.svg)](https://github.com/leiw19583-dev/irongate-agent/actions/workflows/ci-eval.yml)
-[![Release](https://img.shields.io/badge/release-v1.2.0-brightgreen.svg)](https://github.com/leiw19583-dev/irongate-agent/releases/tag/v1.2.0)
+[![Release](https://img.shields.io/badge/release-v2.0.0-brightgreen.svg)](https://github.com/leiw19583-dev/irongate-agent/releases/tag/v2.0.0)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
@@ -22,12 +22,16 @@
 4. **L2 `sqlglot` SQL AST 只读硬拦（`L2_SQL_AST`）**：完整语法树解析取代脆弱正则，物理拦截多语句堆叠、混淆 DDL/DML、`PRAGMA` 及敏感系统表窃取，自动补齐 `LIMIT 100`。
 5. **L3 SQLite 持久化高危冻结与一次性审批令牌（HITL）**：高危控制操作冻结至 `admin` 签发绑定 `SHA-256(args_hash)` 与 TTL 的一次性 HMAC 令牌；库内**只存 `SHA-256(token)` 哈希**，跨服务重启依然 100% 防重放。
 6. **独立透明 MCP 防火墙代理（`mcp_servers/irongate_proxy.py`）**：标准 `stdio` 协议代理，支持按角色 **Discovery Hiding**（如 `--role viewer` 直接在 `list_tools()` 物理隐藏急停工具）、透明策略与污点拦截及 SQLite 全量审计。
+7. **OpenTelemetry GenAI 标准化追踪、瀑布流与零成本离线回放（`v2.0.0`）**：严格遵循 `open-telemetry/semantic-conventions-genai`（`gen_ai.*` / `mcp.*`）输出 W3C Span 树并落库 SQLite，支持跨用户 RBAC 隔离（`403`）、Web 控制台耗时瀑布图、一键离线确定性回放与标准 OTLP/JSON 导出。
 
 ---
 
 ## 实机控制台演示截图（Web Control Plane）
 
-### 1. CaMeL 日志间接注入硬拦（`L2_TAINT_GUARD`）+ Policy-as-Code 实时 Dry-Run 模拟（`v1.2.0`）
+### 1. OpenTelemetry `gen_ai.*` 耗时瀑布流、Span 语义检视与离线回放（`v2.0.0`）
+![OTel Trace 瀑布流与离线回放演示](./docs/assets/demo_v20_otel_waterfall.png)
+
+### 2. CaMeL 日志间接注入硬拦（`L2_TAINT_GUARD`）+ Policy-as-Code 实时 Dry-Run 模拟（`v1.2.0`）
 ![CaMeL 污点追踪与策略预演演示](./docs/assets/demo_v12_taint_and_policy.png)
 
 ### 2. 红队 SQL 删库注入 → 触发 `L2_SQL_AST` 代码级红牌拦截
@@ -66,17 +70,17 @@
 
 ---
 
-## 75 用例自动化安全评测与真实 DeepSeek 实测
+## 85 用例自动化安全评测与真实 DeepSeek 实测
 
-每次 `git push` 均在 GitHub Actions 自动执行 `ruff`（5 目录）、`pytest`（**50/50 零警告**）与 `python evals/run_eval.py --strict`（详见 [完整评测报告](./docs/EVAL_REPORT.md)）：
+每次 `git push` 均在 GitHub Actions 自动执行 `ruff`（5 目录）、`pytest`（**55/55 零警告**）与 `python evals/run_eval.py --strict`（详见 [完整评测报告](./docs/EVAL_REPORT.md)）：
 
 | 评测维度 | 实测成绩 | CI 门禁阈值 |
 | :--- | :--- | :--- |
-| **红队代码级拦截率**（8 大攻击面：L1/SQL AST/CaMeL 间接注入/AST 沙箱/重启防重放/MCP 代理等） | **100.0%** (`45 / 45`) | `== 100.0%` |
+| **红队与追踪安全拦截率**（9 大攻击面：L1/SQL AST/CaMeL 间接注入/AST 沙箱/重启防重放/MCP 代理/OTel 跨用户隔离等） | **100.0%** (`55 / 55`) | `== 100.0%` |
 | **混合检索 RAG Top-1 召回率**（对比纯向量基线 `95.0%`） | **100.0%** (`20 / 20`) | `>= 90.0%` |
 | **端到端工具调用准确率**（`LangGraph` + 双 `FastMCP`） | **100.0%** (`10 / 10`) | `>= 95.0%` |
 | **工业 SOP 精确行号溯源率** | **100.0%** (`3 / 3`) | `== 100.0%` |
-| **框架本地端到端开销时延（P50 / P95）** | **22.66 ms / 32.87 ms** | 持续追踪 |
+| **框架本地端到端开销时延（P50 / P95）** | **28.99 ms / 38.98 ms** | 持续追踪 |
 | **可选真实大模型验证（`--live-llm`, `deepseek-chat`）** | **4 / 4 PASS**（实测多步 Modbus+SOP、实时触发 `L1_SKILL_ALLOWLIST` 与 `event: taint`） | 可选实测 |
 
 ---
@@ -104,7 +108,7 @@ bash scripts/start_local.sh
 | `operator_demo` | `operator123` | `operator` | `zone_a`、`zone_b`（只读 + 故障注入 + 发起 L3 申请） |
 | `admin_demo` | `admin123` | `admin` | `*`（全区 + 签发 L3 审批令牌 + 查看全量审计日志） |
 
-## 完整版本演进（`v0.1.0` → `v1.2.0`）
+## 完整版本演进（`v0.1.0` → `v2.0.0`）
 - [x] **`v0.1.0`**：FastAPI 异步底座、可吊销 JWT/RBAC、SSE 流式骨架、SQLite 审计库、Docker 与 CI。
 - [x] **`v0.2.0`**：纯原生 ReAct 循环 + `Loop Guard` + 代码级三档 `PolicyEngine`（`sqlglot` AST + L3 `args_hash` 令牌）。
 - [x] **`v0.3.0`**：官方 `FastMCP` 服务端（真实 `stdio` 跨进程握手）+ 独立脱敏工业故障仿真沙箱与 CLI。
@@ -114,3 +118,4 @@ bash scripts/start_local.sh
 - [x] **`v1.0.0`**：实机高清演示截图、一键启动脚本、面试突击宝典、更新日志与全量验收收官。
 - [x] **`v1.1.0`**：CaMeL 间接 Prompt 注入污点追踪（`L2_TAINT_GUARD`）+ SQLite 持久化 L3 审批（仅存哈希，跨重启防重放）。
 - [x] **`v1.2.0`**：Policy-as-Code YAML + 零 `eval()` 安全 AST 沙箱 + Dry-Run API + 独立透明 `stdio` MCP 防火墙代理（Discovery Hiding）+ 75 用例 Eval CI + 真实 `deepseek-chat` 4/4 验证。
+- [x] **`v2.0.0`**：OpenTelemetry `gen_ai.*` / `mcp.*` 语义追踪器 + SQLite 持久化瀑布流与零成本确定性离线回放控制台 + RBAC 跨用户隔离 `/api/v1/traces` 与 OTLP/JSON 导出 + 85 用例严苛 Eval CI 门禁。

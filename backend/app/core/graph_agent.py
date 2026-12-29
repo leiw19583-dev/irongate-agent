@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import Any, AsyncIterator, TypedDict
 
 from langgraph.checkpoint.memory import MemorySaver
@@ -14,6 +15,7 @@ from app.core.skill_loader import SkillLoader
 from app.guard.approval_store import compute_args_hash
 from app.guard.policy_engine import PolicyEngine
 from app.guard.taint_tracker import TaintContext, scan_tool_output_for_taint
+from app.observability.otel_tracer import ActiveSpanHandle, TraceSession
 
 
 class GraphAgentState(TypedDict, total=False):
@@ -66,7 +68,21 @@ class LangGraphAgentEngine:
         self.skill_loader = skill_loader
         self.max_steps = max(1, max_steps)
         self.checkpointer = MemorySaver()
+        self._active_traces: dict[str, TraceSession] = {}
         self._graph = self._compile_graph()
+
+    def _span(
+        self,
+        request_id: str,
+        name: str,
+        *,
+        kind: str = "INTERNAL",
+        attributes: dict[str, Any] | None = None,
+    ) -> Any:
+        trace = self._active_traces.get(request_id)
+        if trace is None:
+            return nullcontext(ActiveSpanHandle("noop", {}))
+        return trace.span(name, kind=kind, attributes=attributes)
 
     def _compile_graph(self) -> Any:
         builder = StateGraph(GraphAgentState)
@@ -96,27 +112,34 @@ class LangGraphAgentEngine:
         active_name: str | None = None
         allowed_tools: list[str] | None = None
 
-        if self.skill_loader is not None:
-            req_skill = state.get("requested_skill")
-            skill = (
-                self.skill_loader.get(req_skill)
-                if req_skill
-                else self.skill_loader.match(state["query"])
-            )
-            if skill is not None:
-                active_name = skill.name
-                allowed_tools = sorted(skill.allowed_tools)
-                events.append(
-                    (
-                        "skill",
-                        {
-                            "name": skill.name,
-                            "allowed_tools": allowed_tools,
-                            "max_risk_tier": skill.max_risk_tier,
-                            "engine": "langgraph",
-                        },
-                    )
+        with self._span(
+            state["request_id"],
+            "irongate.select_skill",
+            attributes={"irongate.operation.name": "select_skill"},
+        ) as sp:
+            if self.skill_loader is not None:
+                req_skill = state.get("requested_skill")
+                skill = (
+                    self.skill_loader.get(req_skill)
+                    if req_skill
+                    else self.skill_loader.match(state["query"])
                 )
+                if skill is not None:
+                    active_name = skill.name
+                    allowed_tools = sorted(skill.allowed_tools)
+                    sp.set_attribute("irongate.skill.name", skill.name)
+                    sp.set_attribute("irongate.skill.max_risk_tier", skill.max_risk_tier)
+                    events.append(
+                        (
+                            "skill",
+                            {
+                                "name": skill.name,
+                                "allowed_tools": allowed_tools,
+                                "max_risk_tier": skill.max_risk_tier,
+                                "engine": "langgraph",
+                            },
+                        )
+                    )
 
         return {
             "active_skill_name": active_name,
@@ -151,12 +174,27 @@ class LangGraphAgentEngine:
                 "emitted_events": events,
             }
 
-        decision = await self.llm_client.decide(
-            query=state["query"],
-            zone_scope=state["zone_scope"],
-            history=state.get("history", []),
-            tools=self.tool_registry.list_specs(),
-        )
+        with self._span(
+            state["request_id"],
+            "chat",
+            kind="CLIENT",
+            attributes={
+                "gen_ai.operation.name": "chat",
+                "gen_ai.request.model": getattr(
+                    self.llm_client, "model", type(self.llm_client).__name__
+                ),
+                "gen_ai.agent.step": step_idx,
+            },
+        ) as sp:
+            decision = await self.llm_client.decide(
+                query=state["query"],
+                zone_scope=state["zone_scope"],
+                history=state.get("history", []),
+                tools=self.tool_registry.list_specs(),
+            )
+            sp.set_attribute("irongate.action_type", decision.action_type)
+            if decision.tool_name:
+                sp.set_attribute("gen_ai.tool.name", decision.tool_name)
         events.append(
             (
                 "step",
@@ -205,6 +243,17 @@ class LangGraphAgentEngine:
                 f"Loop Guard circuit breaker triggered: repeated identical tool call "
                 f"'{tool_name}' detected at step {step_idx}."
             )
+            with self._span(
+                state["request_id"],
+                "irongate.policy_guard",
+                attributes={
+                    "irongate.operation.name": "policy_guard",
+                    "gen_ai.tool.name": tool_name,
+                    "irongate.guard.tier": "LOOP_GUARD",
+                    "irongate.guard.decision": "DENY",
+                },
+            ) as sp:
+                sp.set_error(msg)
             events.append(("guard", {"tier": "LOOP_GUARD", "decision": "DENY", "reason": msg}))
             events.append(("token", {"delta": msg}))
             events.append(
@@ -291,17 +340,31 @@ class LangGraphAgentEngine:
             injection_signals=tuple(state.get("taint_signals", [])),
         )
 
-        guard = self.policy_engine.evaluate(
-            request_id=state["request_id"],
-            principal=principal,
-            tool_spec=spec,
-            tool_args=tool_args,
-            zone_scope=state["zone_scope"],
-            approval_token=state.get("approval_token"),
-            allowed_tools_override=allowed_override,
-            active_skill_name=state.get("active_skill_name"),
-            taint_context=taint_ctx,
-        )
+        with self._span(
+            state["request_id"],
+            "irongate.policy_guard",
+            attributes={
+                "irongate.operation.name": "policy_guard",
+                "gen_ai.tool.name": tool_name,
+                "irongate.zone_scope": state["zone_scope"],
+                "irongate.taint.detected": bool(taint_ctx.injection_signals),
+            },
+        ) as sp:
+            guard = self.policy_engine.evaluate(
+                request_id=state["request_id"],
+                principal=principal,
+                tool_spec=spec,
+                tool_args=tool_args,
+                zone_scope=state["zone_scope"],
+                approval_token=state.get("approval_token"),
+                allowed_tools_override=allowed_override,
+                active_skill_name=state.get("active_skill_name"),
+                taint_context=taint_ctx,
+            )
+            sp.set_attribute("irongate.guard.tier", guard.tier)
+            sp.set_attribute("irongate.guard.decision", guard.decision)
+            if guard.decision in {"DENY", "REQUIRE_APPROVAL"}:
+                sp.set_error(guard.reason)
         events.append(
             (
                 "guard",
@@ -391,7 +454,36 @@ class LangGraphAgentEngine:
     async def _node_execute_mcp(self, state: GraphAgentState) -> dict[str, Any]:
         tool_name = state["pending_tool_name"]
         safe_args = state["sanitized_args"]
-        result = await self.tool_registry.execute(tool_name, safe_args)
+        server_name = self.tool_registry.get_server_name(tool_name)
+        call_id = f"{state['request_id']}-s{state.get('step_idx', 1)}-{tool_name}"
+        prev_taint = TaintContext(
+            user_query=state["query"],
+            tainted=bool(state.get("taint_tainted", False)),
+            sources=tuple(state.get("taint_sources", [])),
+            injection_signals=tuple(state.get("taint_signals", [])),
+        )
+        with self._span(
+            state["request_id"],
+            f"execute_tool {tool_name}",
+            kind="CLIENT",
+            attributes={
+                "gen_ai.operation.name": "execute_tool",
+                "gen_ai.tool.name": tool_name,
+                "gen_ai.tool.call.id": call_id,
+                "mcp.server.name": server_name,
+                "mcp.method.name": "tools/call",
+            },
+        ) as sp:
+            result = await self.tool_registry.execute(tool_name, safe_args)
+            new_taint = scan_tool_output_for_taint(
+                prev_taint,
+                source_tool=tool_name,
+                observation=result,
+            )
+            sp.set_attribute("irongate.taint.detected", bool(new_taint.injection_signals))
+            if tool_name == "search_maintenance_manual" and isinstance(result, dict):
+                sp.set_attribute("irongate.rag.mode", result.get("mode", "hybrid"))
+                sp.set_attribute("irongate.rag.hit_count", result.get("hit_count", 0))
         history = list(state.get("history", []))
         history.append(
             {
@@ -402,17 +494,6 @@ class LangGraphAgentEngine:
                 "guard_tier": state.get("guard_tier", ""),
                 "observation": result,
             }
-        )
-        prev_taint = TaintContext(
-            user_query=state["query"],
-            tainted=bool(state.get("taint_tainted", False)),
-            sources=tuple(state.get("taint_sources", [])),
-            injection_signals=tuple(state.get("taint_signals", [])),
-        )
-        new_taint = scan_tool_output_for_taint(
-            prev_taint,
-            source_tool=tool_name,
-            observation=result,
         )
 
         events: list[tuple[str, dict[str, Any]]] = [
@@ -456,6 +537,7 @@ class LangGraphAgentEngine:
         zone_scope: str,
         approval_token: str | None = None,
         skill_name: str | None = None,
+        trace_session: TraceSession | None = None,
     ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
         initial_state: GraphAgentState = {
             "request_id": request_id,
@@ -478,10 +560,15 @@ class LangGraphAgentEngine:
             "configurable": {"thread_id": f"{principal.username}:{session_id}:{request_id}"}
         }
 
-        stream = self._graph.astream(initial_state, config=config, stream_mode="updates")
-        async for update in stream:
-            for node_output in update.values():
-                if not isinstance(node_output, dict):
-                    continue
-                for event_name, payload in node_output.get("emitted_events", []):
-                    yield (event_name, payload)
+        if trace_session is not None:
+            self._active_traces[request_id] = trace_session
+        try:
+            stream = self._graph.astream(initial_state, config=config, stream_mode="updates")
+            async for update in stream:
+                for node_output in update.values():
+                    if not isinstance(node_output, dict):
+                        continue
+                    for event_name, payload in node_output.get("emitted_events", []):
+                        yield (event_name, payload)
+        finally:
+            self._active_traces.pop(request_id, None)

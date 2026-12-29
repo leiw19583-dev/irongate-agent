@@ -2,6 +2,14 @@
 
 All notable changes to **IronGate Agent** are documented in this file.
 
+## [2.0.0] — 2026-12-29 (OpenTelemetry GenAI Waterfall Observability, Replay & 85-Case Eval CI)
+### Added
+- OpenTelemetry GenAI (`gen_ai.*` & `mcp.*`) semantic tracer (`backend/app/observability/otel_tracer.py`) generating W3C `trace_id`/`span_id` trees, bridging `opentelemetry-api`, and persisting hierarchical spans + SSE replay frames into SQLite (`trace_runs` & `trace_spans`).
+- Dual-engine (`LangGraph` & `Native ReAct`) instrumentation recording `invoke_agent`, `irongate.select_skill`, `chat`, `irongate.policy_guard`, and `execute_tool` spans (including RAG hit counts, MCP server names, guard errors, and CaMeL taint flags) + `X-Trace-ID` header.
+- RBAC-isolated Trace Waterfall & OTLP/JSON export APIs (`GET /api/v1/traces`, `GET /api/v1/traces/{trace_id}`, `GET /api/v1/traces/{trace_id}/otlp`) enforcing cross-user `403` isolation with audit logging.
+- Web Control Plane dual-tab upgrade: interactive **OTel Trace Waterfall** latency Gantt bars, Span semantic attribute inspector, zero-LLM-cost **Deterministic Offline Replay**, and one-click OTLP JSON download (`docs/assets/demo_v20_otel_waterfall.png`).
+- Expanded automated Eval CI gate from 75 -> **85 cases** (55 red-team & trace-security cases across 9 surfaces + 20 RAG ablation + 10 E2E) + 5 new tests in `test_v20_otel_and_eval85.py` (**55/55 passing**, 0 warnings) + ADR-017 & Q13.
+
 ## [1.2.0] — 2026-12-27 (Policy-as-Code Safe AST DSL, Transparent MCP Proxy & Live DeepSeek Eval)
 ### Added
 - Declarative Policy-as-Code ruleset (`policies/default_policy.yaml`) + zero-`eval()` safe Python AST allowlist evaluator (`backend/app/guard/policy_dsl.py`) with `mtime_ns` hot reload, blocking code-execution/dunder sandbox escapes (`__import__`, `eval`, `__subclasses__`) at parse time.

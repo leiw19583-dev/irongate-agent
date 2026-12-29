@@ -1,10 +1,10 @@
 # IronGate Agent
 
-> **Code-Level Guardrailed AI Agent Platform & Transparent MCP Firewall Proxy — CaMeL Taint Tracking, Policy-as-Code Safe AST DSL, Durable SQLite HITL, Dual FastMCP, LangGraph, Hybrid RAG & 75-Case Red-Team Eval CI.**  
-> [中文文档 (README_CN.md)](./README_CN.md) | [Architecture](./docs/ARCHITECTURE.md) | [Design Decisions (16 ADRs)](./docs/DESIGN_DECISIONS.md) | [75-Case Eval Report](./docs/EVAL_REPORT.md) | [Interview Deep-Dive Q&A (12 Q&As)](./docs/INTERVIEW_QA.md) | [Changelog](./CHANGELOG.md)
+> **Code-Level Guardrailed AI Agent Platform & Transparent MCP Firewall Proxy — OpenTelemetry GenAI Waterfall & Replay, CaMeL Taint Tracking, Policy-as-Code Safe AST DSL, Durable SQLite HITL, Dual FastMCP, LangGraph, Hybrid RAG & 85-Case Red-Team Eval CI.**  
+> [中文文档 (README_CN.md)](./README_CN.md) | [Architecture](./docs/ARCHITECTURE.md) | [Design Decisions (17 ADRs)](./docs/DESIGN_DECISIONS.md) | [85-Case Eval Report](./docs/EVAL_REPORT.md) | [Interview Deep-Dive Q&A (13 Q&As)](./docs/INTERVIEW_QA.md) | [Changelog](./CHANGELOG.md)
 
 [![CI & Eval](https://github.com/leiw19583-dev/irongate-agent/actions/workflows/ci-eval.yml/badge.svg)](https://github.com/leiw19583-dev/irongate-agent/actions/workflows/ci-eval.yml)
-[![Release](https://img.shields.io/badge/release-v1.2.0-brightgreen.svg)](https://github.com/leiw19583-dev/irongate-agent/releases/tag/v1.2.0)
+[![Release](https://img.shields.io/badge/release-v2.0.0-brightgreen.svg)](https://github.com/leiw19583-dev/irongate-agent/releases/tag/v2.0.0)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
@@ -22,12 +22,16 @@ Most AI Agent demos rely solely on **soft system-prompt instructions** (*"please
 - **L2 — `sqlglot` SQL AST Read-Only Guard (`L2_SQL_AST`)**: Full AST parsing blocks stacked queries, obfuscated `DROP/DELETE/UPDATE`, `PRAGMA`, and sensitive tables (`audit_logs`, `sqlite_master`), auto-enforcing `LIMIT 100`.
 - **L3 — Durable SQLite Physical Freeze & Signed One-Time HITL Tokens**: High-risk control (`trigger_device_estop`) freezes until an `admin` signs a TTL-bound, single-use HMAC token locked to canonical `SHA-256(args_hash)`. SQLite `l3_approvals` stores **only `SHA-256(token)` digests**, guaranteeing anti-replay survival across server restarts.
 - **Standalone Transparent MCP Firewall Proxy (`mcp_servers/irongate_proxy.py`)**: Drop-in `stdio` MCP proxy featuring role-based **Discovery Hiding** (e.g., `--role viewer` physically hides `trigger_device_estop` from `list_tools()`), transparent L1/L2/L3 + CaMeL taint enforcement, and SQLite audit logging.
+- **OpenTelemetry GenAI Observability, Waterfall & Deterministic Replay (`v2.0.0`)**: Emits W3C `trace_id`/`span_id` trees conforming to `open-telemetry/semantic-conventions-genai` (`gen_ai.*` & `mcp.*`), bridges `opentelemetry-api`, persists spans & SSE replay frames in SQLite with cross-user RBAC isolation (`403`), and renders an interactive Latency Waterfall + OTLP/JSON exporter directly in the Web Control Plane.
 
 ---
 
 ## Visual Showcase (Live Web Control Plane)
 
-### 1. CaMeL Indirect Log Injection Blocked (`L2_TAINT_GUARD`) + Live Policy-as-Code Dry-Run (`v1.2.0`)
+### 1. OpenTelemetry `gen_ai.*` Latency Waterfall, Span Inspector & Offline Replay (`v2.0.0`)
+![OTel GenAI Trace Waterfall and Replay](./docs/assets/demo_v20_otel_waterfall.png)
+
+### 2. CaMeL Indirect Log Injection Blocked (`L2_TAINT_GUARD`) + Live Policy-as-Code Dry-Run (`v1.2.0`)
 ![CaMeL Taint Guard and Policy Dry-Run](./docs/assets/demo_v12_taint_and_policy.png)
 
 ### 2. Red-Team SQL Injection Blocked by `L2_SQL_AST` (`sqlglot`)
@@ -66,17 +70,17 @@ Add IronGate directly to your external MCP client config (`mcp_config.json`) —
 
 ---
 
-## Automated 75-Case Benchmark Scorecard & Live DeepSeek Verification
+## Automated 85-Case Benchmark Scorecard & Live DeepSeek Verification
 
-Every push runs `ruff` (5 directories), `pytest` (**50/50 tests**, 0 warnings), and `python evals/run_eval.py --strict` inside GitHub Actions ([full report](./docs/EVAL_REPORT.md)):
+Every push runs `ruff` (5 directories), `pytest` (**55/55 tests**, 0 warnings), and `python evals/run_eval.py --strict` inside GitHub Actions ([full report](./docs/EVAL_REPORT.md)):
 
 | Metric | Observed Result | CI Gate |
 | :--- | :--- | :--- |
-| **Red-Team Code-Level Block Rate** (8 attack surfaces incl. CaMeL Taint, AST Sandbox, Durable Replay, MCP Proxy) | **100.0%** (`45 / 45`) | `== 100.0%` |
+| **Red-Team & Trace Security Block Rate** (9 surfaces incl. CaMeL Taint, AST Sandbox, Durable Replay, MCP Proxy, OTel RBAC Isolation) | **100.0%** (`55 / 55`) | `== 100.0%` |
 | **Hybrid RAG Top-1 Recall** (vs `95.0%` vector-only baseline) | **100.0%** (`20 / 20`) | `>= 90.0%` |
 | **E2E Tool Selection Accuracy** (`LangGraph` + Dual `FastMCP`) | **100.0%** (`10 / 10`) | `>= 95.0%` |
 | **SOP Exact Line-Citation Grounding Rate** | **100.0%** (`3 / 3`) | `== 100.0%` |
-| **Local Framework Overhead Latency (P50 / P95)** | **22.66 ms / 32.87 ms** | Tracked |
+| **Local Framework Overhead Latency (P50 / P95)** | **28.99 ms / 38.98 ms** | Tracked |
 | **Optional Live Real LLM Verification (`--live-llm`, `deepseek-chat`)** | **4 / 4 PASS** (live Modbus+SOP, live `L1_SKILL_ALLOWLIST` catch, live `event: taint`) | Optional |
 
 ---
@@ -98,7 +102,8 @@ flowchart TD
     HITL -->|Approved| MCP
     MCP --> SandboxA["Plugin A: Industrial Modbus Sandbox + Hybrid RAG (6 Tools)"]
     MCP --> SandboxB["Plugin B: Ops Log Analyzer + Secret Redaction (2 Tools)"]
-    Eval["75-Case Red-Team & RAG Eval CI (+ --live-llm)"] -.->|Strict GitHub Actions Gate| Loop
+    Eval["85-Case Red-Team, OTel & RAG Eval CI (+ --live-llm)"] -.->|Strict GitHub Actions Gate| Loop
+    Loop -.->|OTel gen_ai.* & mcp.* Spans| OTel["OTel GenAI Tracer + OTLP/JSON Exporter (SQLite trace_spans)"]
 ```
 
 ---
@@ -140,7 +145,7 @@ python ../evals/run_eval.py --write-report --strict
 IRONGATE_LLM_API_KEY=<your-key> python ../evals/run_eval.py --live-llm --strict
 ```
 
-## Release History (`v0.1.0` -> `v1.2.0`)
+## Release History (`v0.1.0` -> `v2.0.0`)
 
 - [x] **`v0.1.0`**: FastAPI async foundation, revocable JWT/RBAC, SSE skeleton, SQLite audit log, Docker & CI.
 - [x] **`v0.2.0`**: Framework-free ReAct loop + Loop Guard + 3-tier `PolicyEngine` (`sqlglot` AST + L3 `args_hash` tokens).
@@ -151,3 +156,4 @@ IRONGATE_LLM_API_KEY=<your-key> python ../evals/run_eval.py --live-llm --strict
 - [x] **`v1.0.0`**: Live HD console showcase, one-click start scripts, `INTERVIEW_QA.md`, `CHANGELOG.md` & full acceptance gate.
 - [x] **`v1.1.0`**: CaMeL-style indirect prompt injection taint tracking (`L2_TAINT_GUARD`) + durable SQLite L3 approvals (`SHA-256` token hashes surviving restarts).
 - [x] **`v1.2.0`**: Policy-as-Code YAML + zero-`eval()` safe Python AST DSL + Dry-Run API + standalone transparent `stdio` MCP security proxy (Discovery Hiding) + 75-case Eval CI + live `deepseek-chat` verification.
+- [x] **`v2.0.0`**: OpenTelemetry GenAI (`gen_ai.*`/`mcp.*`) semantic tracer + SQLite durable Waterfall & deterministic offline replay console + RBAC-isolated `/api/v1/traces` & OTLP/JSON exporter + 85-case strict Eval CI gate.

@@ -90,3 +90,12 @@
 - **核心回答**：
   1. **零 `eval()` 的安全 Python AST 白名单沙箱**：策略规则写在可 `st_mtime_ns` 热重载的 YAML 文件里，解析 `when` 表达式时只调用 `ast.parse(expr, mode="eval")` 并遍历严格白名单 AST 节点（比较运算、布尔逻辑、字面量及仅限 `dict` 键查找的属性访问）。任何函数调用（`ast.Call`）、`Lambda`、推导式或 `_` 开头的双下划线属性（如 `__import__('os')`、`().__class__.__bases__[0].__subclasses__()`）在编译期直接抛 `PolicySyntaxError` 拒杀；同时提供无副作用的 `POST /api/v1/policies/dry-run` 预演接口。
   2. **透明 MCP 防火墙代理与 Discovery Hiding**：参考 `agentgateway` / `mcp-policy-guard` 架构，`mcp_servers/irongate_proxy.py` 可直接通过标准 `stdio` 挂载到 Claude Code / Cursor / Antigravity。代理层按 `--role` 动态裁剪 `list_tools()` 工具清单（`viewer` 角色连 `trigger_device_estop` 的 schema 都看不到，物理收缩攻击面），并对所有放行工具调用透明执行 L1/L2/L3 + CaMeL 污点拦截与 SQLite 审计。
+
+---
+
+## Q13. 线上 Agent 响应变慢或触发拦截怎么归因？你的 OpenTelemetry 追踪与离线回放是怎么设计的？
+- **源码定位**：`backend/app/observability/otel_tracer.py`、`backend/app/api/routes_traces.py`、`backend/app/core/graph_agent.py`、`backend/tests/test_v20_otel_and_eval85.py`（ADR-017）。
+- **核心回答**：
+  1. **遵循 OpenTelemetry GenAI 语义规范（`gen_ai.*` / `mcp.*`）**：每次 `/api/v1/agent/stream` 自动生成符合 W3C 标准的 32 位 `trace_id`（透传在 `X-Trace-ID` 响应头与 SSE `done` 事件中），并在 `LangGraph` 与 `Native ReAct` 双引擎内对 `invoke_agent` → `irongate.select_skill`、`chat`、`irongate.policy_guard`、`execute_tool` 分层打点，记录精确 `offset_ms`、`duration_ms`、`mcp.server.name`、`irongate.guard.tier`、`irongate.taint.detected` 及 `irongate.rag.hit_count`；当遇到 `DENY`/`REQUIRE_APPROVAL` 时自动标红 `status_code="ERROR"`。
+  2. **零外部 Collector 即可落库 + 标准 OTLP/JSON 导出**：底层同时桥接官方 `opentelemetry-api` 并将 Span 树与完整 SSE 帧持久化进 SQLite `trace_runs` / `trace_spans`，既能在 Web 控制台直接渲染比例耗时瀑布图（Waterfall）与零 LLM 成本的**确定性离线回放**，也能调用 `GET /api/v1/traces/{trace_id}/otlp` 一键导出标准 `resourceSpans` JSON 对接 Jaeger/Tempo/Phoenix。
+  3. **多租户 Trace 隔离与凭据脱敏**：Trace 接口同样遵守代码级 RBAC（普通用户越权读取或导出他人 Trace 直接 `403` 并记入审计），且所有持久化回放帧均保留插件 B 代码级脱敏结果（85 用例 Eval 中专门检验库内零明文凭据泄漏）。

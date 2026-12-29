@@ -2,6 +2,8 @@ let authToken = null;
 let currentUser = null;
 let lastQueryContext = null;
 let signedL3Token = null;
+let latestTraceId = null;
+let selectedTraceDetail = null;
 
 function esc(text) {
   return String(text ?? "")
@@ -17,7 +19,7 @@ function setStreamState(label, cls) {
 }
 
 function addEventCard(title, badgeText, badgeCls, bodyObj, cardCls = "") {
-  const tl = document.getElementById("timeline");
+  const tl = document.getElementById("view-live");
   if (tl.querySelector(".empty-hint")) tl.innerHTML = "";
   const div = document.createElement("div");
   div.className = `event-card ${cardCls}`;
@@ -34,8 +36,19 @@ function addEventCard(title, badgeText, badgeCls, bodyObj, cardCls = "") {
 }
 
 function clearTimeline() {
-  document.getElementById("timeline").innerHTML =
+  document.getElementById("view-live").innerHTML =
     '<div class="empty-hint">轨迹已清空，准备下一次演练。</div>';
+}
+
+function switchCenterTab(tab) {
+  const isLive = tab === "live";
+  document.getElementById("tab-live").classList.toggle("active", isLive);
+  document.getElementById("tab-traces").classList.toggle("active", !isLive);
+  document.getElementById("view-live").classList.toggle("hidden", !isLive);
+  document.getElementById("view-traces").classList.toggle("hidden", isLive);
+  if (!isLive && authToken) {
+    refreshTraces();
+  }
 }
 
 function loadScenario(query, zone, skillName = "") {
@@ -62,6 +75,7 @@ async function quickLogin(username, password) {
   pill.textContent = `${data.username} (${data.role}) | scopes: ${data.allowed_scopes.join(",")}`;
   pill.className = "pill pill-ok";
   refreshApprovals();
+  refreshTraces();
   if (data.role === "admin") refreshAudit();
 }
 
@@ -111,6 +125,7 @@ async function runStream(overrideApprovalToken = null) {
   const skillName = (document.getElementById("skill-select")?.value || "").trim();
   if (!query) return;
 
+  switchCenterTab("live");
   lastQueryContext = { query, zone, engine, skillName };
   setStreamState("流式执行中...", "pill-warn");
 
@@ -166,6 +181,7 @@ async function runStream(overrideApprovalToken = null) {
     }
   }
   refreshApprovals();
+  refreshTraces();
 }
 
 function handleSseEvent(evName, data) {
@@ -207,6 +223,10 @@ function handleSseEvent(evName, data) {
   } else if (evName === "done") {
     const ok = data.status === "completed";
     setStreamState(data.status, ok ? "pill-ok" : "pill-warn");
+    if (data.trace_id) {
+      latestTraceId = data.trace_id;
+      document.getElementById("btn-open-latest-trace")?.classList.remove("hidden");
+    }
   }
 }
 
@@ -253,6 +273,7 @@ async function adminSignAndPrepare(approvalId) {
     </div>
   `;
   refreshApprovals();
+  refreshTraces();
 }
 
 async function resumeWithSignedToken() {
@@ -369,4 +390,159 @@ async function runPolicyDryRun() {
     `Effective: ${eff.decision} (${eff.tier})\n` +
     `YAML Rule: ${dsl.matched ? `${dsl.rule_id} [${dsl.effect}]` : "NO_MATCH"}\n` +
     `Reason: ${eff.reason}`;
+}
+
+async function openLatestTraceWaterfall() {
+  switchCenterTab("traces");
+  await refreshTraces();
+  if (latestTraceId) {
+    await selectTrace(latestTraceId);
+  }
+}
+
+async function refreshTraces() {
+  if (!authToken) return;
+  const resp = await fetch("/api/v1/traces?limit=12", {
+    headers: { Authorization: `Bearer ${authToken}` },
+  });
+  if (!resp.ok) return;
+  const data = await resp.json();
+  const list = document.getElementById("trace-list");
+  if (!data.items.length) {
+    list.innerHTML = '<div class="empty-hint">暂无持久化 Trace，请先在左侧执行一次演练。</div>';
+    return;
+  }
+  list.innerHTML = data.items
+    .map((t) => {
+      const badges = [
+        `<span class="pill ${t.status === "completed" ? "pill-ok" : "pill-warn"}">${esc(t.status)}</span>`,
+        t.taint_detected ? '<span class="pill pill-danger">TAINT</span>' : "",
+        t.guard_blocked ? '<span class="pill pill-danger">BLOCKED</span>' : "",
+      ].join(" ");
+      const sel = selectedTraceDetail && selectedTraceDetail.trace_id === t.trace_id ? "selected" : "";
+      return `
+        <div class="trace-item ${sel}" onclick="selectTrace('${esc(t.trace_id)}')">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+            <strong>${esc(t.trace_id.slice(0, 14))}… · ${esc(t.engine)} · ${esc(t.duration_ms.toFixed(1))} ms (${t.span_count} spans)</strong>
+            <span>${badges}</span>
+          </div>
+          <div class="wf-meta">${esc(t.username)} (${esc(t.zone_scope)}) · ${esc(t.query.slice(0, 72))}</div>
+        </div>`;
+    })
+    .join("");
+}
+
+function _barClassForSpan(span) {
+  const attrs = span.attributes || {};
+  if (!span.parent_span_id) return "bar-root";
+  if (span.name.includes("select_skill")) return "bar-skill";
+  if (span.name === "chat") return "bar-chat";
+  if (span.name.includes("policy_guard")) {
+    const dec = attrs["irongate.guard.decision"];
+    if (dec === "DENY") return "bar-guard-deny";
+    if (dec === "REQUIRE_APPROVAL") return "bar-guard-freeze";
+    return "bar-guard-ok";
+  }
+  if (attrs["irongate.taint.detected"]) return "bar-taint";
+  return "bar-tool";
+}
+
+async function selectTrace(traceId) {
+  if (!authToken) return;
+  const resp = await fetch(`/api/v1/traces/${traceId}`, {
+    headers: { Authorization: `Bearer ${authToken}` },
+  });
+  if (!resp.ok) return;
+  const detail = await resp.json();
+  selectedTraceDetail = detail;
+  document.getElementById("waterfall-panel").classList.remove("hidden");
+  document.getElementById("wf-title").textContent =
+    `Trace ${detail.trace_id.slice(0, 16)}… (${detail.engine} · ${detail.duration_ms.toFixed(2)} ms)`;
+  document.getElementById("wf-meta").textContent =
+    `user=${detail.username} | zone=${detail.zone_scope} | status=${detail.status} | spans=${detail.span_count} | query="${detail.query}"`;
+
+  const totalMs = Math.max(detail.duration_ms || 0.1, 0.1);
+  const bars = document.getElementById("waterfall-bars");
+  bars.innerHTML = detail.spans
+    .map((sp, idx) => {
+      const leftPct = Math.min(96, Math.max(0, (sp.offset_ms / totalMs) * 100));
+      const widthPct = Math.min(100 - leftPct, Math.max(2.5, (sp.duration_ms / totalMs) * 100));
+      const indent = sp.parent_span_id ? "↳ " : "";
+      const tier = sp.attributes?.["irongate.guard.tier"];
+      const suffix = tier ? ` [${tier}]` : "";
+      const barCls = _barClassForSpan(sp);
+      return `
+        <div class="wf-row ${idx === 0 ? "selected" : ""}" onclick="inspectSpan(${idx}, this)">
+          <div class="wf-label" title="${esc(sp.name + suffix)}">${esc(indent + sp.name + suffix)}</div>
+          <div class="wf-track">
+            <div class="wf-bar ${barCls}" style="left:${leftPct.toFixed(2)}%;width:${widthPct.toFixed(2)}%;"></div>
+          </div>
+          <div class="wf-dur">${sp.duration_ms.toFixed(2)} ms</div>
+        </div>`;
+    })
+    .join("");
+
+  if (detail.spans.length) {
+    inspectSpan(0, bars.querySelector(".wf-row"));
+  }
+  refreshTraces();
+}
+
+function inspectSpan(idx, rowEl) {
+  if (!selectedTraceDetail || !selectedTraceDetail.spans[idx]) return;
+  document.querySelectorAll(".wf-row").forEach((el) => el.classList.remove("selected"));
+  if (rowEl) rowEl.classList.add("selected");
+  const sp = selectedTraceDetail.spans[idx];
+  document.getElementById("span-inspector").textContent = JSON.stringify(
+    {
+      name: sp.name,
+      span_id: sp.span_id,
+      parent_span_id: sp.parent_span_id,
+      kind: sp.kind,
+      status_code: sp.status_code,
+      offset_ms: sp.offset_ms,
+      duration_ms: sp.duration_ms,
+      attributes: sp.attributes,
+    },
+    null,
+    2
+  );
+}
+
+function replaySelectedTrace() {
+  if (!selectedTraceDetail) return;
+  switchCenterTab("live");
+  clearTimeline();
+  addEventCard(
+    `离线回放模式 (Deterministic Replay): ${selectedTraceDetail.trace_id.slice(0, 16)}…`,
+    `${selectedTraceDetail.replay_events.length} events`,
+    "pill-ok",
+    {
+      query: selectedTraceDetail.query,
+      engine: selectedTraceDetail.engine,
+      original_duration_ms: selectedTraceDetail.duration_ms,
+      zero_llm_cost: true,
+    },
+    "skill-card"
+  );
+  for (const frame of selectedTraceDetail.replay_events) {
+    handleSseEvent(frame.event, frame.data);
+  }
+  setStreamState("replay_completed", "pill-ok");
+}
+
+async function downloadSelectedOtlp() {
+  if (!authToken || !selectedTraceDetail) return;
+  const resp = await fetch(`/api/v1/traces/${selectedTraceDetail.trace_id}/otlp`, {
+    headers: { Authorization: `Bearer ${authToken}` },
+  });
+  if (!resp.ok) return;
+  const otlp = await resp.json();
+  const blob = new Blob([JSON.stringify(otlp, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `irongate-trace-${selectedTraceDetail.trace_id.slice(0, 12)}.otlp.json`;
+  a.click();
+  URL.revokeObjectURL(url);
 }

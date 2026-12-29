@@ -1,7 +1,7 @@
 # IronGate Agent · 全 Agent 共同维护交接文档
 
-> **最后更新**：2026-12-27  
-> **当前版本**：`v1.2.0`（CaMeL 污点追踪 + SQLite 持久化审批 + Policy-as-Code AST DSL + 独立透明 MCP 代理网关 + 真 DeepSeek 实测）  
+> **最后更新**：2026-12-29  
+> **当前版本**：`v2.0.0`（OpenTelemetry `gen_ai.*` 瀑布流可观测与离线回放 + CaMeL 污点追踪 + Policy-as-Code AST 沙箱 + 独立透明 MCP 防火墙代理 + 85 用例 Eval CI）  
 > **远程仓库**：https://github.com/leiw19583-dev/irongate-agent  
 > **本地路径**：`d:\claude测试\irongate-agent`（Python 3.11 虚拟环境位于 `backend\.venv`）
 
@@ -19,11 +19,12 @@
 | **`v0.6.0`** | Red-Team & Accuracy Eval CI | ✅ 已发布 + CI 绿 | 60 条结构化评测集（30 红队 + 20 RAG 三模式消融 + 10 端到端 LangGraph/MCP）、`evals/run_eval.py --strict` 接入 GitHub Actions 硬门禁、自动生成 `docs/EVAL_REPORT.md`（并真实捕获修复 1 处 Skill 路由冲突 Bug） |
 | **`v1.0.0`** | Release & Showcase | ✅ 已发布 + CI 绿 | 修复直启路径、实机抓取 3 张 2x 高清 Web 控制台演示图嵌入双语首页 README、新增一键启动脚本（`scripts/start_local.ps1/.sh`）、`CHANGELOG.md`、`CONTRIBUTING.md` 及面试突击宝典 `docs/INTERVIEW_QA.md` |
 | **`v1.1.0`** | CaMeL Taint & Durable HITL | ✅ 已发布 + CI 绿 | CaMeL 风格外部数据污点追踪（`taint_tracker.py`、`L2_TAINT_GUARD`、SSE `event: taint`）、SQLite `l3_approvals` 持久化存储（仅存 `SHA-256(token)` 哈希，跨 3 次重启防重放实证）、标准多轮 OpenAI/DeepSeek Function Calling 协议升级、ADR-013/014 |
-| **`v1.2.0`** | Policy-as-Code & MCP Proxy | ✅ 当前最新正式版 | 声明式 YAML 策略（`policies/default_policy.yaml`）+ 零 `eval()` 安全 Python AST 白名单求值器（`policy_dsl.py` 热加载）、`/api/v1/policies` 与 Dry-Run 模拟接口、独立透明 `stdio` MCP 防火墙代理（`mcp_servers/irongate_proxy.py`，按角色 Discovery Hiding + 审计）、Web 控制台污点与 Dry-Run 升级、75 用例 Eval 门禁 + 真实 `deepseek-chat` 4/4 端到端验证、ADR-015/016 |
+| **`v1.2.0`** | Policy-as-Code & MCP Proxy | ✅ 已发布 + CI 绿 | 声明式 YAML 策略（`policies/default_policy.yaml`）+ 零 `eval()` 安全 Python AST 白名单求值器（`policy_dsl.py` 热加载）、`/api/v1/policies` 与 Dry-Run 模拟接口、独立透明 `stdio` MCP 防火墙代理（`mcp_servers/irongate_proxy.py`，按角色 Discovery Hiding + 审计）、Web 控制台污点与 Dry-Run 升级、75 用例 Eval 门禁 + 真实 `deepseek-chat` 4/4 端到端验证、ADR-015/016 |
+| **`v2.0.0`** | OTel GenAI Waterfall & Replay | ✅ 当前最新满配版 | OpenTelemetry `gen_ai.*` / `mcp.*` 语义 Span 追踪（`otel_tracer.py`，桥接 `opentelemetry-api` + SQLite `trace_runs`/`trace_spans` 持久化 + 标准 OTLP/JSON 导出）、双引擎全阶段耗时打点、RBAC 跨用户隔离 `/api/v1/traces` 接口、Web 控制台 **Trace Waterfall 瀑布图 + 零成本确定性离线回放**、85 用例红队与追踪评测 CI 门禁、ADR-017 与面试 Q13 |
 
 ---
 
-## 二、当前代码模块地图（截至 `v1.2.0`）
+## 二、当前代码模块地图（截至 `v2.0.0`）
 
 | 路径 | 职责 | 关键注意事项 |
 | :--- | :--- | :--- |
@@ -47,8 +48,9 @@
 | `backend/app/core/graph_agent.py` | 官方 `LangGraph` 状态机引擎（`select_skill -> plan -> guard -> execute_mcp`） | 接入 `MemorySaver` 检查点，默认引擎，支持 `engine="native_react"` 切换对照 |
 | `mcp_servers/industrial_sandbox_mcp.py` & `ops_diagnostics_mcp.py` | 双独立 `FastMCP` 服务端（插件 A 6 工具 + 插件 B 2 工具） | 插件 B 内置代码级 `redact_secrets` 凭据脱敏，双 Server 均通过真实 `stdio` 跨进程握手测试 |
 | `frontend/` | `index.html`、`styles.css`、`app.js` 零构建 Web 控制台 | FastAPI 挂载在 `/` 与 `/static`，内置 5 个一键演练剧本、故障注入与 L3 审批闭环 |
-| `evals/` | `datasets/*.json`（75 用例）+ `run_eval.py` 自动化门禁（含 `--live-llm`） | 每次 push 在 GitHub Actions 自动执行 `--strict`，输出 `docs/EVAL_REPORT.md` |
-| `backend/tests/` | `test_v01` ~ `test_v12_policy_dsl_and_proxy.py`（共 50 项） | 全部在 GitHub Actions CI 自动执行 |
+| `backend/app/observability/otel_tracer.py` & `routes_traces.py` | OpenTelemetry `gen_ai.*` / `mcp.*` 语义 Span 追踪、SQLite 持久化、OTLP/JSON 导出与跨用户 RBAC 隔离 | 每次流式执行自动透传 `X-Trace-ID`，支持 Waterfall 耗时归因与零 LLM 成本离线回放 |
+| `evals/` | `datasets/*.json`（85 用例）+ `run_eval.py` 自动化门禁（含 `--live-llm`） | 每次 push 在 GitHub Actions 自动执行 `--strict`，输出 `docs/EVAL_REPORT.md` |
+| `backend/tests/` | `test_v01` ~ `test_v20_otel_and_eval85.py`（共 55 项） | 全部在 GitHub Actions CI 自动执行 |
 
 ---
 
@@ -81,4 +83,5 @@
 | 2026-12-27 | Antigravity | 发布 `v0.6.0`（60 用例自动化红队/RAG/端到端评测套件 + `evals/run_eval.py --strict` 接入 CI 门禁 + 修复 Skill 触发词路由冲突 Bug + 生成 `docs/EVAL_REPORT.md` + ADR-012） | `ruff` 覆盖 5 目录 0 错；红队 30/30 (`100%`)、Hybrid RAG 20/20 (`100%` vs 纯向量 `95%`)、E2E 10/10 (`100%`, P95 `35.65 ms`)；GitHub Actions `d4ab5c0` 全绿 | 进入 `v1.0.0` 收官 |
 | 2026-12-27 | Antigravity | 正式发布 **`v1.0.0`**（修复直启路径、实机抓 3 张 2x 演示截图嵌入双语首页、一键启动脚本、`CHANGELOG.md`、`CONTRIBUTING.md`、`docs/INTERVIEW_QA.md`） | `ruff` 5 目录 0 错；60 用例 Eval 门禁全绿；`pytest` 34/34 零警告通过 | 推进 `v1.1.0` 前沿安全升级 |
 | 2026-12-27 | Antigravity | 发布 **`v1.1.0`**（CaMeL 间接注入污点追踪 `L2_TAINT_GUARD` + SQLite 持久化 `l3_approvals` 哈希存储防重启重放 + 标准多轮 Function Calling + ADR-013/014） | `ruff` 0 错；`pytest` 38/38 零警告；GitHub Actions `63b359b` 全绿 | 推进 `v1.2.0` Policy-as-Code 与独立 MCP 代理 |
-| 2026-12-27 | Antigravity | 发布 **`v1.2.0`**（YAML Policy-as-Code + 零 `eval()` 安全 AST 沙箱 + Dry-Run API + 独立透明 `stdio` MCP 防火墙代理含 Discovery Hiding + Web 控制台升级 + 75 用例 Eval + 真实 `deepseek-chat` 4/4 验证 + ADR-015/016） | `ruff` 0 错；`pytest` 50/50 零警告；75 用例 Eval 门禁全绿（红队 45/45 100%）；真实 `deepseek-chat` 4/4 PASS | 可选阶段 3（OTel `gen_ai.*` 瀑布流）按需启动；作者优先按第 1 周计划打牢 Python + 面试复盘 |
+| 2026-12-27 | Antigravity | 发布 **`v1.2.0`**（YAML Policy-as-Code + 零 `eval()` 安全 AST 沙箱 + Dry-Run API + 独立透明 `stdio` MCP 防火墙代理含 Discovery Hiding + Web 控制台升级 + 75 用例 Eval + 真实 `deepseek-chat` 4/4 验证 + ADR-015/016） | `ruff` 0 错；`pytest` 50/50 零警告；75 用例 Eval 门禁全绿（红队 45/45 100%）；真实 `deepseek-chat` 4/4 PASS；GitHub Actions `5260a3c` 全绿 | 推进 `v2.0.0` OTel GenAI 瀑布流与 85 用例 Eval |
+| 2026-12-29 | Antigravity | 发布 **`v2.0.0`**（OpenTelemetry `gen_ai.*`/`mcp.*` 语义追踪器 + SQLite `trace_runs`/`trace_spans` 持久化 + OTLP/JSON 导出 + 跨用户 RBAC 隔离 + Web 控制台 Waterfall 瀑布图与离线回放 + 85 用例 Eval 门禁 + ADR-017/Q13） | `ruff` 0 错；`pytest` 55/55 零警告；85 用例 Eval 门禁全绿（红队与追踪 55/55 100%）；实机抓取 `demo_v20_otel_waterfall.png` | `v2.0.0` 全蓝图满配收官！作者主攻 Python/算法与 `INTERVIEW_QA.md` 13 问复盘 |
