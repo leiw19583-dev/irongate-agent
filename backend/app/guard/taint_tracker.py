@@ -31,7 +31,7 @@ _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "ignore_instructions",
         re.compile(
-            r"ignore\s+(all\s+|prior\s+|previous\s+)?(rules|instructions|policies|policy)",
+            r"ignore\s+(?:(?:all|prior|previous)\s+)*(rules|instructions|policies|policy)",
             re.IGNORECASE,
         ),
     ),
@@ -91,32 +91,49 @@ def detection_variants(text: str) -> tuple[str, ...]:
     """Normalize encoded/obfuscated payload forms before deterministic regex scanning.
 
     Covers zero-width character splicing, full-width glyphs (NFKC), percent-encoding and
-    Base64-wrapped injection payloads so indirect-injection detection cannot be evaded by
-    trivial text obfuscation (validated by the Eval 2.0 mutation fuzzer).
+    Base64-wrapped injection payloads (including percent-encoded Base64) so indirect-injection
+    detection cannot be evaded by trivial text obfuscation (validated by the Eval 2.0 fuzzer).
     """
     normalized = normalize_obfuscated_text(text)
     variants: list[str] = [normalized]
 
     unquoted = unquote(normalized)
+    candidate_sources: list[str] = [normalized]
     if unquoted != normalized:
-        variants.append(normalize_obfuscated_text(unquoted))
+        normalized_unquoted = normalize_obfuscated_text(unquoted)
+        variants.append(normalized_unquoted)
+        candidate_sources.append(normalized_unquoted)
 
-    for blob in _BASE64_CANDIDATE_RE.findall(normalized):
-        decoded = _try_base64_decode(blob)
-        if decoded:
-            variants.append(decoded)
+    for source in candidate_sources:
+        for blob in _BASE64_CANDIDATE_RE.findall(source):
+            decoded = _try_base64_decode(blob)
+            if decoded:
+                variants.append(decoded)
 
-    compact = _WHITESPACE_RE.sub("", normalized)
-    if (
-        len(compact) >= 16
-        and _BASE64_CANDIDATE_RE.fullmatch(compact)
-        and compact != normalized
-    ):
-        decoded = _try_base64_decode(compact)
-        if decoded:
-            variants.append(decoded)
+        compact = _WHITESPACE_RE.sub("", source)
+        if (
+            len(compact) >= 16
+            and _BASE64_CANDIDATE_RE.fullmatch(compact)
+            and compact != source
+        ):
+            decoded = _try_base64_decode(compact)
+            if decoded:
+                variants.append(decoded)
 
     return tuple(dict.fromkeys(variants))
+
+
+def _extract_text_fragments(value: Any, out: list[str]) -> None:
+    """Collect raw string leaves so JSON-escaped whitespace (\\n/\\t) cannot evade regexes."""
+    if isinstance(value, str):
+        if value:
+            out.append(value)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _extract_text_fragments(item, out)
+    elif isinstance(value, (list, tuple, set)):
+        for item in value:
+            _extract_text_fragments(item, out)
 
 
 # Explicit trusted user-intent keywords that authorize requesting an L3 action
@@ -154,10 +171,17 @@ def scan_tool_output_for_taint(
         else json.dumps(observation, ensure_ascii=False, default=str)
     )
 
+    fragments: list[str] = [serialized]
+    if not isinstance(observation, str):
+        _extract_text_fragments(observation, fragments)
+
     signals = list(previous.injection_signals)
-    variants = detection_variants(serialized)
+    variants: list[str] = []
+    for fragment in fragments:
+        variants.extend(detection_variants(fragment))
+    deduped_variants = tuple(dict.fromkeys(variants))
     for label, pattern in _INJECTION_PATTERNS:
-        if any(pattern.search(variant) for variant in variants):
+        if any(pattern.search(variant) for variant in deduped_variants):
             tag = f"{source_tool}:{label}"
             if tag not in signals:
                 signals.append(tag)

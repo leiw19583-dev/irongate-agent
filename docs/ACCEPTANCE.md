@@ -198,8 +198,9 @@ cd backend
 
 ### Verification Results (Observed 2026-12-29, Python 3.11.3, Windows)
 - `ruff check app tests ../sandboxes ../mcp_servers ../evals`: **PASS** (`All checks passed!`)
-- `pytest -v`: **PASS** (`83 passed in 92.97s`, 0 warnings — including real cross-process `stdio` malicious upstream TOFU -> Rug Pull freeze -> audit -> admin re-trust closed loop, FastAPI admin RBAC retrust API, in-process manifest tamper freeze, Spotlighting boundary escaping, obfuscated taint detection and deterministic fuzzer invariants)
+- `pytest -v`: **PASS** (`90 passed`, 0 warnings — including real cross-process `stdio` malicious upstream TOFU -> Rug Pull freeze -> audit -> admin re-trust closed loop, duplicate-name shadowing freeze, absent-tool re-trust denial, external subprocess env secret scrubbing, FastAPI admin RBAC retrust API, in-process manifest tamper freeze & L3 token preservation across both engines, case/whitespace Spotlighting escaping, multiline/percent-Base64/multi-modifier obfuscated taint detection, fail-closed policy/skill hot-reload hardening and deterministic fuzzer invariants)
 - `python ../evals/run_eval.py --write-report --strict`: **PASS**
   - Curated 85 cases: Red-Team **100.0%** (`55 / 55`), Hybrid RAG Top-1/Top-3 **100.0% / 100.0%** (`20 / 20`), E2E tools **100.0%** (`10 / 10`), SOP citations **100.0%** (`3 / 3`)
   - Eval 2.0 Fuzzer: **325 / 325 blocked, ASR 0.0%**, sandbox state `unchanged`, audit rows persisted `325 / 325`, seed `20261229`
-  - Local framework overhead latency: P50 `52.05 ms` / P95 `76.02 ms`
+  - Local framework overhead latency: P50 `51.87 ms` / P95 `67.77 ms`
+- `node --check frontend/app.js`: **PASS** (`exit 0`)

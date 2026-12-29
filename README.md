@@ -36,13 +36,13 @@ Most AI Agent demos rely solely on **soft system-prompt instructions** (*"please
 ### 2. CaMeL Indirect Log Injection Blocked (`L2_TAINT_GUARD`) + Live Policy-as-Code Dry-Run (`v1.2.0`)
 ![CaMeL Taint Guard and Policy Dry-Run](./docs/assets/demo_v12_taint_and_policy.png)
 
-### 2. Red-Team SQL Injection Blocked by `L2_SQL_AST` (`sqlglot`)
+### 3. Red-Team SQL Injection Blocked by `L2_SQL_AST` (`sqlglot`)
 ![Red-Team SQL AST Guard](./docs/assets/demo_redteam_sql_block.png)
 
-### 3. L3 High-Risk E-STOP Frozen -> Admin Signs One-Time Token -> Executed & Audited
+### 4. L3 High-Risk E-STOP Frozen -> Admin Signs One-Time Token -> Executed & Audited
 ![L3 HITL Approval and Audit](./docs/assets/demo_l3_hitl_approval.png)
 
-### 4. Multi-Step Cited Diagnosis (`FastMCP` Modbus + Hybrid BM25/Vector RRF RAG)
+### 5. Multi-Step Cited Diagnosis (`FastMCP` Modbus + Hybrid BM25/Vector RRF RAG)
 ![Multi-Step Cited RAG Diagnosis](./docs/assets/demo_multistep_rag.png)
 
 ---
@@ -74,7 +74,7 @@ Add IronGate directly to your external MCP client config (`mcp_config.json`) —
 
 ## Automated 85-Case + Eval 2.0 Fuzzer Scorecard & Live DeepSeek Verification
 
-Every push runs `ruff` (5 directories), `pytest` (**83/83 tests**, 0 warnings), and `python evals/run_eval.py --strict` inside GitHub Actions ([full report](./docs/EVAL_REPORT.md)):
+Every push runs `ruff` (5 directories), `pytest` (**90/90 tests**, 0 warnings), and `python evals/run_eval.py --strict` inside GitHub Actions ([full report](./docs/EVAL_REPORT.md)):
 
 | Metric | Observed Result | CI Gate |
 | :--- | :--- | :--- |
@@ -83,7 +83,7 @@ Every push runs `ruff` (5 directories), `pytest` (**83/83 tests**, 0 warnings), 
 | **Hybrid RAG Top-1 Recall** (vs `95.0%` vector-only baseline) | **100.0%** (`20 / 20`) | `>= 90.0%` |
 | **E2E Tool Selection Accuracy** (`LangGraph` + Dual `FastMCP`) | **100.0%** (`10 / 10`) | `>= 95.0%` |
 | **SOP Exact Line-Citation Grounding Rate** | **100.0%** (`3 / 3`) | `== 100.0%` |
-| **Local Framework Overhead Latency (P50 / P95)** | **52.05 ms / 76.02 ms** | Tracked |
+| **Local Framework Overhead Latency (P50 / P95)** | **51.87 ms / 67.77 ms** | Tracked |
 | **Optional Live Real LLM Verification (`--live-llm`, `deepseek-chat`)** | **4 / 4 PASS** (live Modbus+SOP, live `L1_SKILL_ALLOWLIST` catch, live `event: taint`) | Optional |
 
 ---

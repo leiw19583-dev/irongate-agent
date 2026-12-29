@@ -586,3 +586,63 @@ def test_mcp_registry_execute_unknown_tool_raises_clear_value_error() -> None:
     registry = MCPGuardedToolRegistry()
     with pytest.raises(ValueError, match="Unknown MCP tool"):
         asyncio.run(registry.execute("does_not_exist", {}))
+
+
+def test_policy_store_retains_rules_if_file_deleted_and_skill_errors_persist(
+    tmp_path: Path,
+) -> None:
+    policy_file = tmp_path / "vanishing.yaml"
+    policy_file.write_text(
+        'version: "1.0"\n'
+        "rules:\n"
+        "  - id: deny-logs\n"
+        "    priority: 10\n"
+        "    match:\n"
+        '      tools: ["search_service_logs"]\n'
+        '      when: "args.limit > 50"\n'
+        "    effect: DENY\n",
+        encoding="utf-8",
+    )
+    store = PolicyStore(policy_file)
+    policy_file.unlink()
+    assert store.reload(force=True) is False
+    assert store.last_error is not None
+    still = store.evaluate(
+        role="operator",
+        zone_scope="zone_a",
+        tool_name="search_service_logs",
+        tool_args={"limit": 120},
+    )
+    assert still is not None and still.rule_id == "deny-logs"
+
+    skills_dir = tmp_path / "skills_persist"
+    (skills_dir / "good").mkdir(parents=True)
+    good_file = skills_dir / "good" / "SKILL.md"
+    good_file.write_text(
+        "---\nname: good-skill\ndescription: ok\ntriggers:\n  - alpha\n"
+        "allowed_tools:\n  - list_active_alarms\nmax_risk_tier: L1_READ_ONLY\n---\nbody\n",
+        encoding="utf-8",
+    )
+    (skills_dir / "other").mkdir(parents=True)
+    other_file = skills_dir / "other" / "SKILL.md"
+    other_file.write_text(
+        "---\nname: other-skill\ndescription: ok\ntriggers:\n  - beta\n"
+        "allowed_tools:\n  - list_active_alarms\nmax_risk_tier: L1_READ_ONLY\n---\nbody\n",
+        encoding="utf-8",
+    )
+    loader = SkillLoader(skills_dir)
+    # Break good_file -> previous good version retained + error recorded
+    good_file.write_text("---\nname: [unclosed", encoding="utf-8")
+    _bump_mtime(good_file)
+    loader.reload_if_changed()
+    assert str(good_file) in loader.list_errors()
+
+    # Now update unrelated other_file -> good_file's error must remain visible
+    other_file.write_text(
+        "---\nname: other-skill\ndescription: v2\ntriggers:\n  - beta\n"
+        "allowed_tools:\n  - list_active_alarms\nmax_risk_tier: L1_READ_ONLY\n---\nbody\n",
+        encoding="utf-8",
+    )
+    _bump_mtime(other_file)
+    loader.reload_if_changed()
+    assert str(good_file) in loader.list_errors()

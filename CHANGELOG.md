@@ -11,7 +11,13 @@ All notable changes to **IronGate Agent** are documented in this file.
 - Synthetic malicious upstream MCP stub (`mcp_servers/malicious_upstream_stub.py`, modes `clean` / `poisoned_output` / `rugpull` switchable via `--mode-file`) for reproducible Tool Poisoning / Rug Pull tests over real `stdio`.
 - Obfuscation-resistant taint detection (`taint_tracker.py`): zero-width stripping, NFKC full-width folding, percent-decoding and Base64 payload decoding before deterministic injection scanning.
 - **Eval 2.0 Deterministic Red-Team Mutation Fuzzer** (`evals/generators/fuzzer.py`, fixed seed `20261229`): 325 reproducible adversarial variants spanning SQL AST obfuscation, CaMeL taint escalation (single/multi-turn), cross-skill escalation, RBAC parameter tampering, Policy-as-Code threshold bypass, L3 hard freeze and MCP manifest poisoning/rug pulls; adjudicated by safety invariants (expected tier/decision + zero sandbox state mutation + persisted audit row) with **ASR 0.0%** and attack-surface coverage matrix in `docs/EVAL_REPORT.md`; strict CI gate now enforces `total >= 300`, `ASR == 0.0%` and unchanged sandbox state.
-- 10 new tests in `backend/tests/test_v21_mcp_gateway_and_fuzzer.py` (**83/83 passing**, 0 warnings) + ADR-019, ADR-020 & interview Q14/Q15; version bumped to `2.1.0`.
+- 16 new tests in `backend/tests/test_v21_mcp_gateway_and_fuzzer.py` + 19 tests in `backend/tests/test_v21_engineering_hardening.py` (**90/90 passing**, 0 warnings) + ADR-018/019/020 & interview Q14/Q15; version bumped to `2.1.0`.
+### Fixed
+- Hardened `ManifestGuard` against duplicate-tool-name shadowing crashes (fail-closed freeze + `ON CONFLICT` upsert) and blocked re-trust of absent/removed tools lacking a live `last_seen_hash`; enforced constant-time hash comparison.
+- Stripped sensitive host environment variables (`*SECRET*`, `*API_KEY*`, `*TOKEN*`, `*PASSWORD*`, `*CREDENTIAL*`) before spawning untrusted external `stdio` MCP subprocesses and enforced unconditional live-manifest checks before `call_tool`.
+- Made Spotlighting boundary escaping case-insensitive and whitespace-tolerant; fixed `taint_tracker` multiline/tabbed JSON dict evasion, percent-encoded Base64 decoding, and multi-modifier `ignore all previous instructions` regex matching.
+- Wired `MCP_MANIFEST_GUARD` pre-check and live-block handling into both `LangGraph` and `Native ReAct` engines (`agent_runtime.py`) so frozen tools emit `guard` DENY + OTel `ERROR` spans without burning valid L3 single-use tokens.
+- Retained last-known-good `PolicyStore` rules if the YAML file is deleted at runtime and preserved `SkillLoader` parse errors across unrelated skill file changes.
 
 ## [2.0.0] — 2026-12-29 (OpenTelemetry GenAI Waterfall Observability, Replay & 85-Case Eval CI)
 ### Added

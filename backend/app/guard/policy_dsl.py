@@ -309,10 +309,9 @@ class PolicyStore:
         """
         with self._lock:
             if not self.policy_path.exists():
-                if force:
-                    self._rules = []
+                self.last_error = f"Policy file not found: {self.policy_path}"
+                if force and not self._rules:
                     self._mtime_ns = -1
-                    self.last_error = f"Policy file not found: {self.policy_path}"
                 return False
 
             try:

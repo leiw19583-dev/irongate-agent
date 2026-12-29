@@ -13,6 +13,7 @@ ALWAYS taken from local configuration, never from untrusted upstream metadata.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -122,6 +123,18 @@ def parse_upstream_server_config(raw: dict[str, Any]) -> UpstreamServerConfig:
     if not isinstance(tool_policies_raw, dict):
         raise ValueError(f"Upstream server '{name}' field 'tool_policies' must be an object.")
 
+    timeout_raw = raw.get("timeout_seconds", 20.0)
+    try:
+        timeout_seconds = float(timeout_raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Upstream server '{name}' field 'timeout_seconds' must be a number."
+        ) from exc
+    if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+        raise ValueError(
+            f"Upstream server '{name}' field 'timeout_seconds' must be finite and > 0."
+        )
+
     return UpstreamServerConfig(
         name=name,
         transport=transport,
@@ -130,7 +143,7 @@ def parse_upstream_server_config(raw: dict[str, Any]) -> UpstreamServerConfig:
         env=tuple((str(k), str(v)) for k, v in env_raw.items()),
         cwd=str(raw.get("cwd", "") or ""),
         external=bool(raw.get("external", transport == "stdio")),
-        timeout_seconds=float(raw.get("timeout_seconds", 20.0)),
+        timeout_seconds=timeout_seconds,
         default_policy=_parse_policy(raw.get("default_policy")),
         tool_policies={
             str(tool): _parse_policy(policy) for tool, policy in tool_policies_raw.items()

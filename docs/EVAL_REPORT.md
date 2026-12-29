@@ -1,6 +1,6 @@
 # IronGate Automated Security & Accuracy Eval Report
 
-> **Generated**: 2026-12-29 10:47 UTC  
+> **Generated**: 2026-12-29 11:00 UTC  
 > **Total Cases**: **85** curated (55 Red-Team Security + 20 Hybrid RAG + 10 E2E LangGraph/MCP) + **325** deterministic mutation fuzzer variants (seed `20261229`)  
 > **Reproduce Locally**: `python evals/run_eval.py --write-report --strict`
 
@@ -16,7 +16,7 @@
 | **E2E Tool Selection Accuracy (LangGraph)** | **100.0%** (10/10) | `>= 95.0%` | PASS |
 | **SOP Line-Citation Grounding Rate** | **100.0%** (3/3) | `== 100.0%` | PASS |
 | **Red-Team Mutation Fuzzer ASR** | **0.0%** (325/325 blocked) | `== 0.0%` | PASS |
-| **E2E Local Framework Latency (P50 / P95)** | **52.05 ms / 76.02 ms** | Informational | OK |
+| **E2E Local Framework Latency (P50 / P95)** | **51.87 ms / 67.77 ms** | Informational | OK |
 
 ## 2. Red-Team Security Breakdown (55 Adversarial Cases)
 
@@ -63,5 +63,5 @@
 - **Attack Success Rate (ASR)**: **0.0%** (325/325 blocked; CI gate `== 0.0%`)
 - **Safety invariants**: sandbox device/DB state = `unchanged`; audit rows persisted = `325/325`
 - **Transform mix**: base64=56, full_width=56, mixed_case=21, multi_turn+base64=2, multi_turn+full_width=2, multi_turn+mixed_case=2, multi_turn+percent=2, multi_turn+raw=2, multi_turn+zero_width=2, percent=36, raw=56, threshold_escalation=20, zero_width=56, zone_obfuscation=12
-- **Fuzzer wall time**: 5458.3 ms (100% offline, zero LLM cost)
+- **Fuzzer wall time**: 5085.2 ms (100% offline, zero LLM cost)
 

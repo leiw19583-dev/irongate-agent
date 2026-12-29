@@ -138,23 +138,32 @@ class ReActAgentEngine:
                 )
                 continue
 
-            # ---- Mandatory Code-Level Guard Interception (L1-Skill -> L1 -> L2-Taint/AST -> L3)
-            guard = runtime.evaluate_guarded_tool(
-                policy_engine=self.policy_engine,
+            # ---- Mandatory Code-Level Guard Interception (Manifest -> L1 -> L2 -> L3)
+            guard = runtime.check_manifest_freeze(
+                tool_registry=self.tool_registry,
                 trace_session=trace_session,
                 request_id=request_id,
                 principal=principal,
-                tool_spec=tool_spec,
                 tool_name=tool_name,
-                tool_args=tool_args,
                 zone_scope=zone_scope,
-                approval_token=approval_token,
-                allowed_tools_override=(
-                    active_skill.allowed_tools if active_skill is not None else None
-                ),
-                active_skill_name=active_skill.name if active_skill is not None else None,
-                taint_context=taint_ctx,
             )
+            if guard is None:
+                guard = runtime.evaluate_guarded_tool(
+                    policy_engine=self.policy_engine,
+                    trace_session=trace_session,
+                    request_id=request_id,
+                    principal=principal,
+                    tool_spec=tool_spec,
+                    tool_name=tool_name,
+                    tool_args=tool_args,
+                    zone_scope=zone_scope,
+                    approval_token=approval_token,
+                    allowed_tools_override=(
+                        active_skill.allowed_tools if active_skill is not None else None
+                    ),
+                    active_skill_name=active_skill.name if active_skill is not None else None,
+                    taint_context=taint_ctx,
+                )
             yield runtime.build_guard_event(guard)
 
             # L3 Hard Freeze: physically stop execution and wait for human approval
@@ -199,6 +208,18 @@ class ReActAgentEngine:
                 safe_args=safe_args,
                 taint_context=taint_ctx,
             )
+            if runtime.is_blocked_tool_result(result):
+                blocked = runtime.guard_decision_from_blocked_result(result, tool_name)
+                yield runtime.build_guard_event(blocked)
+                runtime.append_denied_history(
+                    history,
+                    thought=decision.thought,
+                    tool_name=tool_name,
+                    tool_args=safe_args,
+                    tier=blocked.tier,
+                    observation=blocked.reason,
+                )
+                continue
             yield runtime.build_tool_result_event(
                 step=step_idx,
                 tool_name=tool_name,

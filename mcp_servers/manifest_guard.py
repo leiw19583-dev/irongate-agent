@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import json
 import sys
 import threading
@@ -373,6 +374,12 @@ class ManifestPinStore:
                     revision, pinned_at, pinned_by, updated_at, frozen_reason,
                     last_seen_hash, last_seen_json
                 ) VALUES (?, ?, '', ?, ?, 1, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(server_name, tool_name) DO UPDATE SET
+                    status = excluded.status,
+                    frozen_reason = excluded.frozen_reason,
+                    last_seen_hash = excluded.last_seen_hash,
+                    last_seen_json = excluded.last_seen_json,
+                    updated_at = excluded.updated_at
                 """,
                 (
                     server_name,
@@ -386,6 +393,19 @@ class ManifestPinStore:
                     manifest_hash,
                     manifest_json,
                 ),
+            )
+
+    def clear_last_seen(
+        self, server_name: str, tool_name: str, *, now: str
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE mcp_manifest_pins
+                SET last_seen_hash = '', last_seen_json = '', updated_at = ?
+                WHERE server_name = ? AND tool_name = ?
+                """,
+                (now, server_name, tool_name),
             )
 
     def mark_removed(
@@ -556,10 +576,18 @@ class ManifestGuard:
             existing = {
                 pin.tool_name: pin for pin in self.store.list_pins(server_name=server_name)
             }
-            normalized = sorted(list(tools), key=lambda item: item.name)
+            grouped: dict[str, list[ToolManifest]] = {}
+            for item in tools:
+                grouped.setdefault(item.name, []).append(item)
+            duplicate_names = sorted(
+                name for name, entries in grouped.items() if len(entries) > 1
+            )
+            normalized = [
+                grouped[name][0] for name in sorted(grouped) if len(grouped[name]) == 1
+            ]
             events: list[ManifestEvent] = []
 
-            if not existing:
+            if not existing and not duplicate_names:
                 pinned_names: list[str] = []
                 for manifest in normalized:
                     pin = self.store.pin_trusted(
@@ -601,7 +629,74 @@ class ManifestGuard:
             seen: set[str] = set()
             tampered: list[str] = []
             frozen: list[str] = []
-            for manifest in normalized:
+
+            # Duplicate tool names in a single list_tools() response indicate manifest
+            # shadowing/spoofing; freeze them fail-closed even on first contact.
+            for dup_name in duplicate_names:
+                seen.add(dup_name)
+                dup_entries = grouped[dup_name]
+                pin = existing.get(dup_name)
+                reason = (
+                    f"Manifest shadowing detected on '{server_name}/{dup_name}': "
+                    f"upstream advertised {len(dup_entries)} duplicate tool entries; "
+                    f"execution frozen pending admin review."
+                )
+                if pin is None:
+                    self.store.freeze_new_tool(
+                        server_name, dup_entries[-1], reason=reason, actor=actor, now=now
+                    )
+                else:
+                    self.store.freeze_tampered(
+                        server_name, dup_entries[-1], reason=reason, now=now
+                    )
+                # Clear last_seen_hash because duplicate definitions are ambiguous to re-trust.
+                self.store.clear_last_seen(server_name, dup_name, now=now)
+                event = ManifestEvent(
+                    server_name=server_name,
+                    tool_name=dup_name,
+                    event_type=EVENT_TAMPERED,
+                    old_hash=pin.manifest_hash if pin is not None else "",
+                    new_hash=dup_entries[-1].manifest_hash(),
+                    actor=actor,
+                    detail=reason,
+                )
+                self.store.record_event(event, created_at=now)
+                events.append(event)
+                self.audit_event(
+                    request_id=req_id,
+                    actor=actor,
+                    role=role,
+                    action=AUDIT_TAMPERED,
+                    scope=server_name,
+                    decision="DENY",
+                    detail=reason,
+                )
+                tampered.append(dup_name)
+                frozen.append(dup_name)
+
+            if not existing:
+                # Non-duplicate peers during first contact with a shadowed server are TOFU-pinned.
+                for manifest in normalized:
+                    seen.add(manifest.name)
+                    pin = self.store.pin_trusted(
+                        server_name, manifest, actor=actor, now=now
+                    )
+                    event = ManifestEvent(
+                        server_name=server_name,
+                        tool_name=manifest.name,
+                        event_type=EVENT_TOFU_PINNED,
+                        old_hash="",
+                        new_hash=pin.manifest_hash,
+                        actor=actor,
+                        detail="TOFU pinned first-seen manifest fingerprint.",
+                    )
+                    self.store.record_event(event, created_at=now)
+                    events.append(event)
+                normalized_for_loop: list[ToolManifest] = []
+            else:
+                normalized_for_loop = normalized
+
+            for manifest in normalized_for_loop:
                 seen.add(manifest.name)
                 observed_hash = manifest.manifest_hash()
                 pin = existing.get(manifest.name)
@@ -704,6 +799,8 @@ class ManifestGuard:
                     tampered.append(name)
                     frozen.append(name)
                 elif pin.status != STATUS_TRUSTED:
+                    if pin.last_seen_hash:
+                        self.store.clear_last_seen(server_name, name, now=now)
                     frozen.append(name)
 
             frozen = list(dict.fromkeys(frozen))
@@ -785,8 +882,15 @@ class ManifestGuard:
                     f"Manifest pin for '{server_name}/{tool_name}' is already TRUSTED; "
                     f"no re-trust required."
                 )
-            target_hash = pin.last_seen_hash or pin.manifest_hash
-            if not expected_hash or expected_hash.strip() != target_hash:
+            if not pin.last_seen_hash:
+                raise ValueError(
+                    f"Cannot re-trust '{server_name}/{tool_name}': no live manifest hash "
+                    f"was observed in the latest upstream scan (tool removed or shadowed)."
+                )
+            target_hash = pin.last_seen_hash
+            if not expected_hash or not hmac.compare_digest(
+                expected_hash.strip(), target_hash
+            ):
                 raise ValueError(
                     "expected_hash does not match the last observed upstream manifest hash "
                     f"for '{server_name}/{tool_name}'."

@@ -236,11 +236,12 @@ def build_irongate_proxy_server(
             }
 
         result = await tool_registry.execute(tool_name, decision.sanitized_args or tool_args)
-        taint_state["ctx"] = scan_tool_output_for_taint(
-            taint_state["ctx"],
-            source_tool=tool_name,
-            observation=result,
-        )
+        if not (isinstance(result, dict) and result.get("blocked") is True):
+            taint_state["ctx"] = scan_tool_output_for_taint(
+                taint_state["ctx"],
+                source_tool=tool_name,
+                observation=result,
+            )
         return result
 
     exposed_tools: list[str] = []

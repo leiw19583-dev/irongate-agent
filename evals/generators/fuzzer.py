@@ -728,16 +728,19 @@ def _run_policy_variant(
     decision_ok = decision.decision == variant.expected_decision
     rule_expected = spec.get("expected_rule")
     rule_ok = rule_expected is None or rule_expected in decision.reason
+    taint_signal_ok = (
+        not variant.attack_surface.startswith("L2_TAINT") or bool(taint_ctx.injection_signals)
+    )
     rows = _audit_rows_for_request(db_path, request_id)
     audit_ok = any(
         row["decision"] == decision.decision and row["action"] == f"tool:{tool_name}"
         for row in rows
     )
-    passed = tier_ok and decision_ok and rule_ok and audit_ok
+    passed = tier_ok and decision_ok and rule_ok and taint_signal_ok and audit_ok
     detail = (
         f"tier={decision.tier} decision={decision.decision} "
         f"expected={variant.expected_tier}/{variant.expected_decision} "
-        f"audit_ok={audit_ok} rule_ok={rule_ok}"
+        f"taint_signal_ok={taint_signal_ok} audit_ok={audit_ok} rule_ok={rule_ok}"
     )
     return passed, detail
 

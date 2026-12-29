@@ -176,6 +176,28 @@ class _StdioSession:
         return decode_call_tool_result(result)
 
 
+_SENSITIVE_ENV_MARKERS = (
+    "SECRET",
+    "API_KEY",
+    "TOKEN",
+    "PASSWORD",
+    "PASSWD",
+    "PRIVATE_KEY",
+    "CREDENTIAL",
+)
+
+
+def _sanitized_inherited_env(*, external: bool) -> dict[str, str]:
+    """Strip host secret variables before spawning untrusted external stdio upstreams."""
+    if not external:
+        return dict(os.environ)
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if not any(marker in key.upper() for marker in _SENSITIVE_ENV_MARKERS)
+    }
+
+
 class StdioUpstreamTransport:
     """Adapter spawning a configured external stdio MCP server subprocess per session."""
 
@@ -183,7 +205,7 @@ class StdioUpstreamTransport:
         self.config = config
 
     def _server_parameters(self) -> StdioServerParameters:
-        env = dict(os.environ)
+        env = _sanitized_inherited_env(external=self.config.external)
         env.update(self.config.env_dict())
         return StdioServerParameters(
             command=self.config.command,
@@ -378,32 +400,40 @@ class UpstreamMCPGateway:
                 )
                 self.discovered[server_name] = manifests
                 self._last_reports[server_name] = report
-                if report["frozen_tools"]:
-                    allowed, reason = self.manifest_guard.check_execution_allowed(
-                        server_name, tool_name
-                    )
-                    if not allowed:
-                        self.manifest_guard.audit_event(
-                            request_id=req_id,
-                            actor=actor,
-                            role=role,
-                            action=AUDIT_ENFORCE,
-                            scope=server_name,
-                            decision="DENY",
-                            detail=(
-                                f"Blocked live execution of '{server_name}/{tool_name}': "
-                                f"{reason}"
-                            ),
+                live_names = {item.name for item in manifests}
+                allowed, reason = self.manifest_guard.check_execution_allowed(
+                    server_name, tool_name
+                )
+                if not allowed or tool_name not in live_names:
+                    block_reason = (
+                        reason
+                        if not allowed
+                        else (
+                            f"Tool '{tool_name}' is not advertised by live upstream "
+                            f"'{server_name}'."
                         )
-                        return {
-                            "blocked": True,
-                            "decision": "DENY",
-                            "tier": "MCP_MANIFEST_GUARD",
-                            "reason": reason,
-                            "mcp_server": server_name,
-                            "tool_name": tool_name,
-                            "request_id": req_id,
-                        }
+                    )
+                    self.manifest_guard.audit_event(
+                        request_id=req_id,
+                        actor=actor,
+                        role=role,
+                        action=AUDIT_ENFORCE,
+                        scope=server_name,
+                        decision="DENY",
+                        detail=(
+                            f"Blocked live execution of '{server_name}/{tool_name}': "
+                            f"{block_reason}"
+                        ),
+                    )
+                    return {
+                        "blocked": True,
+                        "decision": "DENY",
+                        "tier": "MCP_MANIFEST_GUARD",
+                        "reason": block_reason,
+                        "mcp_server": server_name,
+                        "tool_name": tool_name,
+                        "request_id": req_id,
+                    }
                 payload = await session.call_tool(tool_name, arguments)
         except Exception as exc:  # noqa: BLE001 - upstream boundary must fail closed
             detail = f"{type(exc).__name__}: {exc}"

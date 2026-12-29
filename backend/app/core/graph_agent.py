@@ -288,20 +288,30 @@ class LangGraphAgentEngine:
         allowed_override = frozenset(allowed_list) if allowed_list is not None else None
         taint_ctx = self._taint_from_state(state)
 
-        guard = runtime.evaluate_guarded_tool(
-            policy_engine=self.policy_engine,
-            trace_session=self._active_traces.get(state["request_id"]),
+        trace_session = self._active_traces.get(state["request_id"])
+        guard = runtime.check_manifest_freeze(
+            tool_registry=self.tool_registry,
+            trace_session=trace_session,
             request_id=state["request_id"],
             principal=principal,
-            tool_spec=spec,
             tool_name=tool_name,
-            tool_args=tool_args,
             zone_scope=state["zone_scope"],
-            approval_token=state.get("approval_token"),
-            allowed_tools_override=allowed_override,
-            active_skill_name=state.get("active_skill_name"),
-            taint_context=taint_ctx,
         )
+        if guard is None:
+            guard = runtime.evaluate_guarded_tool(
+                policy_engine=self.policy_engine,
+                trace_session=trace_session,
+                request_id=state["request_id"],
+                principal=principal,
+                tool_spec=spec,
+                tool_name=tool_name,
+                tool_args=tool_args,
+                zone_scope=state["zone_scope"],
+                approval_token=state.get("approval_token"),
+                allowed_tools_override=allowed_override,
+                active_skill_name=state.get("active_skill_name"),
+                taint_context=taint_ctx,
+            )
         events.append(runtime.build_guard_event(guard))
 
         if guard.decision == "REQUIRE_APPROVAL":
@@ -386,6 +396,27 @@ class LangGraphAgentEngine:
         )
 
         history = list(state.get("history", []))
+        if runtime.is_blocked_tool_result(result):
+            blocked = runtime.guard_decision_from_blocked_result(result, tool_name)
+            runtime.append_denied_history(
+                history,
+                thought=state.get("pending_thought", ""),
+                tool_name=tool_name,
+                tool_args=safe_args,
+                tier=blocked.tier,
+                observation=blocked.reason,
+            )
+            return {
+                "history": history,
+                "guard_decision": blocked.decision,
+                "guard_tier": blocked.tier,
+                "guard_reason": blocked.reason,
+                "taint_tainted": new_taint.tainted,
+                "taint_sources": list(new_taint.sources),
+                "taint_signals": list(new_taint.injection_signals),
+                "emitted_events": [runtime.build_guard_event(blocked)],
+            }
+
         history.append(
             {
                 "thought": state.get("pending_thought", ""),

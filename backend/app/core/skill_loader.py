@@ -98,6 +98,8 @@ class SkillLoader:
                 prev = self._by_path.get(path_str)
                 if prev is not None and self._mtimes.get(path_str) == mtime:
                     loaded_by_path[path_str] = prev
+                    if path_str in self._errors:
+                        errors[path_str] = self._errors[path_str]
                     continue
                 try:
                     loaded_by_path[path_str] = _parse_skill_markdown(Path(path_str))

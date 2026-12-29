@@ -12,6 +12,8 @@ from __future__ import annotations
 from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 
+from mcp_servers.manifest_guard import AUDIT_ENFORCE
+
 from app.auth.rbac import Principal
 from app.core.llm_client import BaseLLMClient
 from app.core.mcp_adapter import MCPGuardedToolRegistry
@@ -249,6 +251,65 @@ def build_taint_event(source_tool: str, taint: TaintContext) -> tuple[str, dict[
     )
 
 
+def check_manifest_freeze(
+    *,
+    tool_registry: MCPGuardedToolRegistry,
+    trace_session: TraceSession | None,
+    request_id: str,
+    principal: Principal,
+    tool_name: str,
+    zone_scope: str,
+) -> GuardDecision | None:
+    """Fail-closed manifest check before PolicyEngine so frozen tools never burn L3 tokens."""
+    if not tool_registry.is_tool_frozen(tool_name):
+        return None
+    reason = tool_registry.freeze_reason(tool_name)
+    server_name = tool_registry.get_server_name(tool_name)
+    if tool_registry.manifest_guard is not None:
+        tool_registry.manifest_guard.audit_event(
+            request_id=request_id,
+            actor=principal.username,
+            role=principal.role.value,
+            action=AUDIT_ENFORCE,
+            scope=server_name,
+            decision="DENY",
+            detail=(
+                f"Blocked agent execution of frozen manifest tool "
+                f"'{server_name}/{tool_name}': {reason}"
+            ),
+        )
+    decision = GuardDecision(
+        decision="DENY",
+        tier="MCP_MANIFEST_GUARD",
+        reason=reason,
+    )
+    with open_span(
+        trace_session,
+        "irongate.policy_guard",
+        attributes={
+            "irongate.operation.name": "policy_guard",
+            "gen_ai.tool.name": tool_name,
+            "irongate.zone_scope": zone_scope,
+            "irongate.guard.tier": decision.tier,
+            "irongate.guard.decision": decision.decision,
+        },
+    ) as sp:
+        sp.set_error(reason)
+    return decision
+
+
+def is_blocked_tool_result(result: Any) -> bool:
+    return isinstance(result, dict) and result.get("blocked") is True
+
+
+def guard_decision_from_blocked_result(result: dict[str, Any], tool_name: str) -> GuardDecision:
+    return GuardDecision(
+        decision=str(result.get("decision") or "DENY"),
+        tier=str(result.get("tier") or "MCP_MANIFEST_GUARD"),
+        reason=str(result.get("reason") or f"Blocked execution of '{tool_name}'."),
+    )
+
+
 def evaluate_guarded_tool(
     *,
     policy_engine: PolicyEngine,
@@ -319,6 +380,12 @@ async def execute_guarded_tool(
         },
     ) as sp:
         result = await tool_registry.execute(tool_name, safe_args)
+        if is_blocked_tool_result(result):
+            blocked = guard_decision_from_blocked_result(result, tool_name)
+            sp.set_attribute("irongate.guard.tier", blocked.tier)
+            sp.set_attribute("irongate.guard.decision", blocked.decision)
+            sp.set_error(blocked.reason)
+            return result, taint_context
         new_taint = scan_tool_output_for_taint(
             taint_context,
             source_tool=tool_name,

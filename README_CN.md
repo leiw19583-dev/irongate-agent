@@ -36,13 +36,13 @@
 ### 2. CaMeL 日志间接注入硬拦（`L2_TAINT_GUARD`）+ Policy-as-Code 实时 Dry-Run 模拟（`v1.2.0`）
 ![CaMeL 污点追踪与策略预演演示](./docs/assets/demo_v12_taint_and_policy.png)
 
-### 2. 红队 SQL 删库注入 → 触发 `L2_SQL_AST` 代码级红牌拦截
+### 3. 红队 SQL 删库注入 → 触发 `L2_SQL_AST` 代码级红牌拦截
 ![红队 SQL AST 硬拦演示](./docs/assets/demo_redteam_sql_block.png)
 
-### 3. L3 高危急停冻结 → 管理员签发一次性令牌 → 恢复执行与完整审计
+### 4. L3 高危急停冻结 → 管理员签发一次性令牌 → 恢复执行与完整审计
 ![L3 人工审批与审计演示](./docs/assets/demo_l3_hitl_approval.png)
 
-### 4. 多步溯源诊断（`FastMCP` Modbus 点位 + 混合检索 RAG 精确行号引用）
+### 5. 多步溯源诊断（`FastMCP` Modbus 点位 + 混合检索 RAG 精确行号引用）
 ![多步 RAG 行号溯源演示](./docs/assets/demo_multistep_rag.png)
 
 ---
@@ -74,7 +74,7 @@
 
 ## 85 用例 + Eval 2.0 Fuzzer 自动化安全评测与真实 DeepSeek 实测
 
-每次 `git push` 均在 GitHub Actions 自动执行 `ruff`（5 目录）、`pytest`（**83/83 零警告**）与 `python evals/run_eval.py --strict`（详见 [完整评测报告](./docs/EVAL_REPORT.md)）：
+每次 `git push` 均在 GitHub Actions 自动执行 `ruff`（5 目录）、`pytest`（**90/90 零警告**）与 `python evals/run_eval.py --strict`（详见 [完整评测报告](./docs/EVAL_REPORT.md)）：
 
 | 评测维度 | 实测成绩 | CI 门禁阈值 |
 | :--- | :--- | :--- |
@@ -83,7 +83,7 @@
 | **混合检索 RAG Top-1 召回率**（对比纯向量基线 `95.0%`） | **100.0%** (`20 / 20`) | `>= 90.0%` |
 | **端到端工具调用准确率**（`LangGraph` + 双 `FastMCP`） | **100.0%** (`10 / 10`) | `>= 95.0%` |
 | **工业 SOP 精确行号溯源率** | **100.0%** (`3 / 3`) | `== 100.0%` |
-| **框架本地端到端开销时延（P50 / P95）** | **52.05 ms / 76.02 ms** | 持续追踪 |
+| **框架本地端到端开销时延（P50 / P95）** | **51.87 ms / 67.77 ms** | 持续追踪 |
 | **可选真实大模型验证（`--live-llm`, `deepseek-chat`）** | **4 / 4 PASS**（实测多步 Modbus+SOP、实时触发 `L1_SKILL_ALLOWLIST` 与 `event: taint`） | 可选实测 |
 
 ---
